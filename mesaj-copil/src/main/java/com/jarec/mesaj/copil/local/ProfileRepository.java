@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.CopyOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -104,11 +105,15 @@ public final class ProfileRepository {
     }
 
     private void replaceFile(Path temporaryFile) throws IOException {
+        replaceFile(temporaryFile, profilesFile, Files::move);
+    }
+
+    static void replaceFile(Path temporaryFile, Path profilesFile, FileMover mover) throws IOException {
         try {
-            Files.move(temporaryFile, profilesFile, StandardCopyOption.ATOMIC_MOVE,
+            mover.move(temporaryFile, profilesFile, StandardCopyOption.ATOMIC_MOVE,
                     StandardCopyOption.REPLACE_EXISTING);
         } catch (AtomicMoveNotSupportedException _) {
-            Files.move(temporaryFile, profilesFile, StandardCopyOption.REPLACE_EXISTING);
+            mover.move(temporaryFile, profilesFile, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 
@@ -121,5 +126,10 @@ public final class ProfileRepository {
         if (username == null || username.isBlank()) {
             throw new IllegalArgumentException("username must not be blank");
         }
+    }
+
+    @FunctionalInterface
+    interface FileMover {
+        void move(Path source, Path target, CopyOption... options) throws IOException;
     }
 }

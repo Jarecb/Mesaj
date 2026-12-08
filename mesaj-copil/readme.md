@@ -1,6 +1,6 @@
 # Mesaj Copil
 
-`mesaj-copil` is the client module for Mesaj. Stage 4 provides local profile storage and per-username process locking. `CopilApplication` currently offers a console TLS login that uses `CopilProfileSession` to hold the lock and persist the returned login identity. The Stage 4 integration test verifies the login/profile/lock lifecycle; the module remains partial because its coverage is below the plan's 100% target. This is a basic login entrypoint, not the planned background network client, message store, or JavaFX UI.
+`mesaj-copil` is the client module for Mesaj. Stage 4 provides local profile storage and per-username process locking. `CopilApplication` currently offers a console TLS login that uses `CopilProfileSession` to hold the lock and persist the returned login identity. Integration and unit tests cover successful login, profile persistence, lock release, corrupt profile data, invalid connection settings, and rejected login responses. Stage 4 remains partial because module coverage is below the plan's 100% target. This is a basic login entrypoint, not the planned background network client, message store, or JavaFX UI.
 
 ## Stage 4: local profiles
 

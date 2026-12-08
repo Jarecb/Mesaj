@@ -4,7 +4,7 @@ This build plan breaks down the development of the **Mesaj** messaging system in
 
 The PRD's acceptance criteria (AC-01–AC-20) are the product-level release gates. Ticket-level criteria below implement them; the traceability table in Section 10 identifies the owning tickets.
 
-**Status snapshot (2026-11-17):** Stages 1–3 are complete; Stages 4–5 are partial; Stages 6–10 have not started. Added shared-protocol edge-case tests, a PMD cognitive-complexity gate, a Copil profile/lock session and console TLS login, opt-in live MongoDB/Kafka integration coverage, configurable TLS load tests, and Stage 3 authentication/server/startup edge-case tests. Verification passed for shared-module and Mama module 100% line/branch coverage, the full healthy Compose profile, live TLS login, MongoDB/Kafka data retention across container restarts, 2,000 concurrent TLS logins, the Copil login/profile/lock lifecycle, and live message persistence/sequencing/Kafka publishing. Broader Stage 5 message-pipeline failure/restart tests remain open.
+**Status snapshot (2026-12-08):** Stages 1–3 are complete; Stages 4–5 are partial; Stages 6–10 have not started. Recent work expanded Copil profile-corruption, validation, lock-release, and TLS login failure tests. Mama Stage 5 tests now cover persistence failure without acknowledgment, pending outbox retry after worker recreation, and an opt-in live MongoDB/Kafka failure/restart path. Shared-module and Mama module 100% line/branch coverage gates pass. Existing infrastructure checks verified the healthy Compose profile, TLS login, MongoDB/Kafka data retention across container restarts, 2,000 concurrent TLS logins, and live message persistence/sequencing/Kafka publishing. Copil remains below its 100% coverage acceptance criterion; the expanded live Stage 5 scenario has not been run in this environment.
 
 ---
 
@@ -27,7 +27,7 @@ This table shows the order of work, which tickets block other tickets, and where
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **1** | `mesaj-common` | Multi-module setup, DTOs & Binary Wire Codec | **Done** | None | None (Core Foundation) |
 | **2** | Infrastructure | Docker Compose (MongoDB, Kafka, `Mama` container) | **Done** | Stage 1 (MSJ-101) | Stage 3, Stage 4 |
-| **3** | `mesaj-mama` | TLS Socket Server, Virtual Threads & User Auth | **Partial** | Stage 1 | Stage 2, Stage 4 |
+| **3** | `mesaj-mama` | TLS Socket Server, Virtual Threads & User Auth | **Done** | Stage 1 | Stage 2, Stage 4 |
 | **4** | `mesaj-copil` | Local Profile Persistence & Single-User File Lock | **Partial** | Stage 1 | Stage 2, Stage 3 |
 | **5** | `mesaj-mama` | MongoDB Persistence, Ordering & Kafka Producer | **Partial** | Stage 2, Stage 3 | Stage 6 |
 | **6** | `mesaj-copil` | TLS Socket Client & Background Event Dispatcher | **Not started** | Stage 3, Stage 4 | Stage 5 |
@@ -35,6 +35,11 @@ This table shows the order of work, which tickets block other tickets, and where
 | **8** | `mesaj-copil` | Local SQLite/H2 Idempotency & Sequence Sorting | **Not started** | Stage 4, Stage 6 | Stage 7 |
 | **9** | `mesaj-copil` | JavaFX MVVM UI & Delivery Status Indicators | **Not started** | Stage 6, Stage 8 | Stage 7 |
 | **10** | Full System | End-to-End Multi-Device & Offline Stress Testing | **Not started** | All Stages (1–9) | None (Final Release Gate) |
+
+**Why Stages 4–5 are Partial:**
+
+* **Stage 4:** Profile persistence and per-user instance locking are implemented and covered by expanded tests, but Copil has not met the plan's 100% line and branch coverage acceptance criterion.
+* **Stage 5:** Persistence, ordering, Kafka routing, and unit tests are implemented; Mama's coverage gate passes. The updated opt-in MongoDB/Kafka integration scenario for failed publication and retry after worker recreation has not yet been verified against live services.
 
 ---
 
@@ -127,7 +132,7 @@ Implementation notes (2026-11-17): Implemented the session registry, MongoDB use
 
 ### Stage 4: Client Local Setup & Instance Locking (`mesaj-copil`)
 
-Implementation notes (2026-11-16): Implemented `Profile`/`ProfileRepository` and `UserInstanceLock`, with atomic writes, cross-process coordination, restricted local permissions, per-username locks, and shutdown cleanup. `CopilProfileSession` composes locking with saved-profile lookup and post-login profile persistence. The console `CopilApplication` now uses that session for a TLS login; its integration test verifies the login exchange, persisted profile, and released lock. Stage 4 remains **partial** because Copil module test coverage is below its 100% acceptance criterion.
+Implementation notes (2026-12-08): Implemented `Profile`/`ProfileRepository` and `UserInstanceLock`, with atomic writes, cross-process coordination, restricted local permissions, per-username locks, and shutdown cleanup. `CopilProfileSession` composes locking with saved-profile lookup and post-login profile persistence. The console `CopilApplication` uses that session for a TLS login; integration tests cover the login exchange, persisted profile, released lock, invalid connection settings, and mismatched login response cleanup. Profile tests also cover corrupt/null/duplicate profile data and default storage paths. Stage 4 remains **partial** because Copil module test coverage is below its 100% acceptance criterion.
 
 #### **MSJ-401: Implement Local User Profile Storage**
 * **Goal:** Save and load local user profiles (`username`, `permanentUuid`, `sessionUuid`) on disk.
@@ -151,9 +156,9 @@ Implementation notes (2026-11-16): Implemented `Profile`/`ProfileRepository` and
 
 ### Stage 5: Backend Message Persistence & Kafka Routing (`mesaj-mama`)
 
-Implementation notes (2026-11-16): The live integration test passed against Compose MongoDB and Kafka. It verifies login/directory persistence, concurrent sequence assignment for 20 messages, idempotent duplicate handling and conflicting duplicate rejection, recipient-keyed Kafka publication, and outbox state changes. Unit tests cover outbox retry behavior, and MongoDB/Kafka data survived container restarts. Stage 5 remains **partial** because Mama module coverage is below 100% and the live tests do not yet exercise all message-pipeline failure/restart cases.
+Implementation notes (2026-12-08): The live integration test previously passed against Compose MongoDB and Kafka, verifying login/directory persistence, concurrent sequence assignment for 20 messages, idempotent duplicate handling and conflicting duplicate rejection, recipient-keyed Kafka publication, and outbox state changes. New unit tests verify persistence errors prevent an acknowledgment and that a pending message retries after worker recreation. The opt-in live test now also checks that a failed Kafka publish remains pending and is retried by a recreated worker; that updated scenario has not been run here. Mama module line/branch coverage is already 100%; Stage 5 remains **partial** pending live verification of the new fault/restart path.
 
-**Ticket status:** MSJ-501 and MSJ-502 implementation and primary live MongoDB/Kafka behavior are verified; broader fault/restart scenarios and module coverage remain open.
+**Ticket status:** MSJ-501 and MSJ-502 implementation and primary live MongoDB/Kafka behavior are verified. The module coverage gate passes; live verification of the new fault/restart scenario remains open.
 
 #### **MSJ-501: Implement MongoDB Message Store & Monotonic Sequence Generator**
 * **Goal:** Persist incoming messages durably in MongoDB with a strictly increasing sequence number per 1-to-1 conversation.
@@ -177,7 +182,7 @@ Implementation notes (2026-11-16): The live integration test passed against Comp
 
 ### Stage 6: Client Network Worker (`mesaj-copil`)
 
-Implementation notes (2026-11-16): **Not started.** No TLS client, background packet loop, outbound queue, or packet event bus has been implemented. This stage depends on Stage 3 and Stage 4.
+Implementation notes (2026-12-08): **Not started.** No TLS client, background packet loop, outbound queue, or packet event bus has been implemented. This stage depends on Stage 3 and Stage 4.
 
 #### **MSJ-601: Build Non-Blocking TLS Client & Background Packet Loop**
 * **Goal:** Connect `Copil` to `Mama` over TLS and read/write packets on Virtual Threads without touching the JavaFX UI thread.
@@ -192,7 +197,7 @@ Implementation notes (2026-11-16): **Not started.** No TLS client, background pa
 
 ### Stage 7: Offline Batch Push & Read Receipt Sync (`mesaj-mama`)
 
-Implementation notes (2026-11-16): **Not started.** Offline batch delivery, multi-session acknowledgment tracking, and read-receipt persistence/broadcast are not implemented. This stage depends on Stage 5.
+Implementation notes (2026-12-08): **Not started.** Offline batch delivery, multi-session acknowledgment tracking, and read-receipt persistence/broadcast are not implemented. This stage depends on Stage 5.
 
 #### **MSJ-701: Implement Offline Kafka Batch Delivery & Multi-Device ACK Tracking**
 * **Goal:** Push pending offline messages via `BATCH_DELIVERY` on login, and commit Kafka offsets + notify the sender (`DELIVERED`) only after all active recipient devices return `ACK_BATCH`.
@@ -216,7 +221,7 @@ Implementation notes (2026-11-16): **Not started.** Offline batch delivery, mult
 
 ### Stage 8: Client Storage Idempotency & Ordering (`mesaj-copil`)
 
-Implementation notes (2026-11-16): **Not started.** No local message database, duplicate-message handling, sequence sorting, or associated tests have been implemented. This stage depends on Stage 4 and Stage 6.
+Implementation notes (2026-12-08): **Not started.** No local message database, duplicate-message handling, sequence sorting, or associated tests have been implemented. This stage depends on Stage 4 and Stage 6.
 
 #### **MSJ-801: Build Idempotent Local Message Store & Sequence Sorter**
 * **Goal:** Store received and sent messages in an embedded local database (SQLite or H2), ignoring duplicate `messageId`s and sorting strictly by server sequence number.
@@ -231,7 +236,7 @@ Implementation notes (2026-11-16): **Not started.** No local message database, d
 
 ### Stage 9: JavaFX Desktop UI (`mesaj-copil`)
 
-Implementation notes (2026-11-16): **Not started.** No JavaFX views, view models, login/profile picker, chat interface, or delivery/read indicators have been implemented. This stage depends on Stage 6 and Stage 8.
+Implementation notes (2026-12-08): **Not started.** No JavaFX views, view models, login/profile picker, chat interface, or delivery/read indicators have been implemented. This stage depends on Stage 6 and Stage 8.
 
 #### **MSJ-901: Build Login & Profile Picker ViewModel and View**
 * **Goal:** Let users select an existing local profile or register a new username, enforcing the single-instance lock before connecting.
@@ -255,7 +260,7 @@ Implementation notes (2026-11-16): **Not started.** No JavaFX views, view models
 
 ### Stage 10: End-to-End Integration & Stress Validation
 
-Implementation notes (2026-11-16): **Not started.** No end-to-end multi-client, offline-delivery, restart-durability, or concurrency/load validation exists. This release gate depends on Stages 1–9.
+Implementation notes (2026-12-08): **Not started.** No end-to-end multi-client, offline-delivery, or restart-durability validation exists. Infrastructure restart checks and Mama's 2,000-client TLS concurrency test have passed separately, but they do not satisfy this end-to-end release gate, which depends on Stages 1–9.
 
 #### **MSJ-1001: Automated Multi-Client Offline & Concurrency Verification**
 * **Goal:** Prove the full system (`Mama` + MongoDB + Kafka + multiple `Copil` instances) satisfies all functional and non-functional requirements.
