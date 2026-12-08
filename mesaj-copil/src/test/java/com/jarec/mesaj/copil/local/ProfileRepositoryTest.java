@@ -82,10 +82,12 @@ class ProfileRepositoryTest {
     @Test
     @SuppressWarnings("DataFlowIssue")
     void rejectsInvalidProfilesAndLookupNames() {
-        assertThatIllegalArgumentException().isThrownBy(() -> new Profile(null, UUID.randomUUID(), UUID.randomUUID()));
+        UUID permanentUuid = UUID.randomUUID();
+        UUID sessionUuid = UUID.randomUUID();
+        ProfileRepository repository = new ProfileRepository(temporaryDirectory);
+        assertThatIllegalArgumentException().isThrownBy(() -> new Profile(null, permanentUuid, sessionUuid));
         assertThatIllegalArgumentException().isThrownBy(() -> new ProfileRepository(null));
-        assertThatIllegalArgumentException().isThrownBy(() -> new ProfileRepository(temporaryDirectory)
-                .findByUsername(" "));
+        assertThatIllegalArgumentException().isThrownBy(() -> repository.findByUsername(" "));
     }
 
     private static Profile profile(String username) {
