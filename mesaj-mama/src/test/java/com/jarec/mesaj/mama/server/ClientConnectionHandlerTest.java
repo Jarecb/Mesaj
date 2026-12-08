@@ -6,6 +6,7 @@ import com.jarec.mesaj.common.protocol.GetUsers;
 import com.jarec.mesaj.common.protocol.Login;
 import com.jarec.mesaj.common.protocol.LoginSuccess;
 import com.jarec.mesaj.common.protocol.MessageReceived;
+import com.jarec.mesaj.common.protocol.AckBatch;
 import com.jarec.mesaj.common.protocol.SendMessage;
 import com.jarec.mesaj.common.protocol.UserList;
 import com.jarec.mesaj.mama.auth.AuthService;
@@ -28,6 +29,54 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ClientConnectionHandlerTest {
+    @Test
+    @SuppressWarnings("DataFlowIssue")
+    void rejectsMissingDependenciesAndSocket() {
+        AuthService authService = new AuthService(fixedUserRepository());
+        SessionRegistry registry = new SessionRegistry();
+        InMemoryMessageRepository messages = new InMemoryMessageRepository();
+        ClientConnectionHandler handler = new ClientConnectionHandler(authService, registry, messages);
+
+        assertThatThrownBy(() -> new ClientConnectionHandler(null, registry, messages))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ClientConnectionHandler(authService, null, messages))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ClientConnectionHandler(authService, registry, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> handler.handle(null))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void handlesAlreadyClosedSocketWithoutCreatingASession() throws Exception {
+        TestSocket socket = new TestSocket(new ByteArrayInputStream(new byte[0]), true);
+        SessionRegistry registry = new SessionRegistry();
+        ClientConnectionHandler handler = new ClientConnectionHandler(
+                new AuthService(fixedUserRepository()), registry, new InMemoryMessageRepository());
+
+        handler.handle(socket);
+
+        assertThat(socket.closed).isTrue();
+        assertThat(registry.activeUserCount()).isZero();
+    }
+
+    @Test
+    void leavesContextUninitializedWhenSocketOutputCannotBeOpened() throws java.io.IOException {
+        try (Socket socket = new Socket() {
+            @Override
+            public OutputStream getOutputStream() throws java.io.IOException {
+                throw new java.io.IOException("socket is closed");
+            }
+        }) {
+        ClientConnectionHandler handler = new ClientConnectionHandler(
+                new AuthService(fixedUserRepository()), new SessionRegistry(), new InMemoryMessageRepository());
+
+        assertThatThrownBy(() -> handler.handle(socket))
+                .isInstanceOf(java.io.IOException.class)
+                .hasMessageContaining("socket is closed");
+        }
+    }
+
     @Test
     void handlesLoginAndDirectoryPacketsAndCleansUpDisconnectedSession() throws Exception {
         UserRepository repository = new UserRepository() {
@@ -90,6 +139,37 @@ class ClientConnectionHandlerTest {
                 .isEqualTo(new MessageReceived("message-1", login.permanentUuid(), 1));
     }
 
+    @Test
+    void closesAndUnregistersSessionWhenLoginIsRepeated() throws Exception {
+        ByteArrayOutputStream requests = new ByteArrayOutputStream();
+        requests.write(PacketEncoder.encode(new Login("alex")));
+        requests.write(PacketEncoder.encode(new Login("alex")));
+        SessionRegistry registry = new SessionRegistry();
+        TestSocket socket = new TestSocket(new ByteArrayInputStream(requests.toByteArray()));
+        ClientConnectionHandler handler = new ClientConnectionHandler(
+                new AuthService(fixedUserRepository()), registry, new InMemoryMessageRepository());
+
+        assertThatThrownBy(() -> handler.handle(socket))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("already authenticated");
+        assertThat(socket.closed).isTrue();
+        assertThat(registry.activeUserCount()).isZero();
+    }
+
+    @Test
+    void rejectsPacketTypesNotHandledByMama() throws Exception {
+        ByteArrayOutputStream requests = new ByteArrayOutputStream();
+        requests.write(PacketEncoder.encode(new AckBatch(UUID.randomUUID().toString(), java.util.List.of("message"))));
+        TestSocket socket = new TestSocket(new ByteArrayInputStream(requests.toByteArray()));
+        ClientConnectionHandler handler = new ClientConnectionHandler(
+                new AuthService(fixedUserRepository()), new SessionRegistry(), new InMemoryMessageRepository());
+
+        assertThatThrownBy(() -> handler.handle(socket))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("unsupported packet type");
+        assertThat(socket.closed).isTrue();
+    }
+
     private static Object decodeLogin(byte[] bytes) throws Exception {
         return PacketDecoder.decode(new ByteArrayInputStream(bytes));
     }
@@ -114,7 +194,12 @@ class ClientConnectionHandlerTest {
         private boolean closed;
 
         private TestSocket(InputStream input) {
+            this(input, false);
+        }
+
+        private TestSocket(InputStream input, boolean closed) {
             this.input = input;
+            this.closed = closed;
         }
 
         @Override

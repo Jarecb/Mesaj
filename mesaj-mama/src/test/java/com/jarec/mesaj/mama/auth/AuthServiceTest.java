@@ -43,8 +43,17 @@ class AuthServiceTest {
     @Test
     @SuppressWarnings("DataFlowIssue")
     void rejectsMissingRepositoryOrLogin() {
+        AuthService authService = new AuthService(new InMemoryUserRepository());
         assertThatIllegalArgumentException().isThrownBy(() -> new AuthService(null));
-        assertThatIllegalArgumentException().isThrownBy(() -> new AuthService(new InMemoryUserRepository()).login(null));
+        assertThatIllegalArgumentException().isThrownBy(() -> authService.login(null));
+    }
+
+    @Test
+    void rejectsInvalidUserValues() {
+        UUID permanentUuid = UUID.randomUUID();
+        assertThatIllegalArgumentException().isThrownBy(() -> new User(null, permanentUuid));
+        assertThatIllegalArgumentException().isThrownBy(() -> new User("  ", permanentUuid));
+        assertThatIllegalArgumentException().isThrownBy(() -> new User("alex", null));
     }
 
     @Test
@@ -59,8 +68,8 @@ class AuthServiceTest {
                 .containsEntry("permanentUuid", id.toString());
         assertThatIllegalArgumentException().isThrownBy(() -> UserDocumentMapper.toUser(null));
         assertThatIllegalArgumentException().isThrownBy(() -> UserDocumentMapper.toDocument(null));
-        assertThatIllegalStateException().isThrownBy(() -> UserDocumentMapper.toUser(new Document("username", "alex")
-                .append("permanentUuid", "not-a-uuid")));
+        Document invalidUser = new Document("username", "alex").append("permanentUuid", "not-a-uuid");
+        assertThatIllegalStateException().isThrownBy(() -> UserDocumentMapper.toUser(invalidUser));
     }
 
     private static final class InMemoryUserRepository implements UserRepository {

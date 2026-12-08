@@ -3,6 +3,7 @@ package com.jarec.mesaj.mama.message;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.StringSerializer;
 
@@ -12,11 +13,24 @@ import java.util.Properties;
 import java.util.concurrent.ExecutionException;
 
 public final class KafkaMessagePublisher implements MessagePublisher, AutoCloseable {
-    private final KafkaProducer<String, String> producer;
+    private final Producer<String, String> producer;
     private final String topic;
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ObjectMapper objectMapper;
 
     public KafkaMessagePublisher(String bootstrapServers, String topic) {
+        this(createProducer(bootstrapServers, topic), topic, new ObjectMapper());
+    }
+
+    KafkaMessagePublisher(Producer<String, String> producer, String topic, ObjectMapper objectMapper) {
+        if (producer == null || topic == null || topic.isBlank() || objectMapper == null) {
+            throw new IllegalArgumentException("producer, topic and objectMapper are required");
+        }
+        this.producer = producer;
+        this.topic = topic;
+        this.objectMapper = objectMapper;
+    }
+
+    private static Producer<String, String> createProducer(String bootstrapServers, String topic) {
         if (bootstrapServers == null || bootstrapServers.isBlank() || topic == null || topic.isBlank()) {
             throw new IllegalArgumentException("Kafka bootstrap servers and topic must not be blank");
         }
@@ -26,8 +40,7 @@ public final class KafkaMessagePublisher implements MessagePublisher, AutoClosea
         properties.put("value.serializer", StringSerializer.class.getName());
         properties.put("acks", "all");
         properties.put("enable.idempotence", "true");
-        producer = new KafkaProducer<>(properties);
-        this.topic = topic;
+        return new KafkaProducer<>(properties);
     }
 
     @Override

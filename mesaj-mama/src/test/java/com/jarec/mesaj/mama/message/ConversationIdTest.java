@@ -9,6 +9,16 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 
 class ConversationIdTest {
     @Test
+    @SuppressWarnings("DataFlowIssue")
+    void rejectsBlankIdsAndMissingParticipants() {
+        UUID participant = UUID.randomUUID();
+        assertThatIllegalArgumentException().isThrownBy(() -> new ConversationId(null));
+        assertThatIllegalArgumentException().isThrownBy(() -> new ConversationId(" "));
+        assertThatIllegalArgumentException().isThrownBy(() -> ConversationId.between(null, participant));
+        assertThatIllegalArgumentException().isThrownBy(() -> ConversationId.between(participant, null));
+    }
+
+    @Test
     void createsTheSameIdRegardlessOfParticipantOrder() {
         UUID first = UUID.fromString("00000000-0000-0000-0000-000000000001");
         UUID second = UUID.fromString("00000000-0000-0000-0000-000000000002");

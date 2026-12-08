@@ -1,6 +1,6 @@
 # Mesaj Copil
 
-`mesaj-copil` is the desktop client module for Mesaj. Stage 4 currently provides local profile storage and a per-username process lock. The network client, message store, and JavaFX UI are planned but not implemented yet.
+`mesaj-copil` is the client module for Mesaj. Stage 4 provides local profile storage and per-username process locking. `CopilApplication` currently offers a console TLS login that uses `CopilProfileSession` to hold the lock and persist the returned login identity. The Stage 4 integration test verifies the login/profile/lock lifecycle; the module remains partial because its coverage is below the plan's 100% target. This is a basic login entrypoint, not the planned background network client, message store, or JavaFX UI.
 
 ## Stage 4: local profiles
 
@@ -38,8 +38,10 @@ try (UserInstanceLock lock = acquired.orElseThrow()) {
 
 The method returns an empty `Optional` when that username is already locked; different usernames can be locked simultaneously. Lock filenames are SHA-256 hashes of usernames, so usernames cannot escape the lock directory through path characters. The lock is released by `close()` and by a JVM shutdown hook. Lock files remain in place after closing; the operating-system file lock, rather than file existence, indicates whether a user is active.
 
+`CopilProfileSession.open(username)` rejects a duplicate local username with a clear exception, provides the existing profile if present, persists the returned login identity, and releases the lock on close. `CopilApplication` exercises this lifecycle during a TLS login; its integration test checks the login exchange, profile persistence, and lock release. A graphical user-facing flow remains open.
+
 ## Remaining client work
 
-The planned client stages will add a TLS connection and background packet worker, idempotent local message persistence, and a JavaFX UI with recipient discovery and delivery/read status. Until those stages are implemented, Copil does not yet connect to Mama or provide chat functionality.
+The planned client stages will add a background packet worker, idempotent local message persistence, and a JavaFX UI with recipient discovery and delivery/read status. The current console entrypoint establishes a TLS login but does not yet provide recipient discovery or chat functionality.
 
 See the [build plan](../docs/mesaj_build_plan.md) for the full stage status.
