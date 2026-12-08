@@ -4,7 +4,7 @@ This build plan breaks down the development of the **Mesaj** messaging system in
 
 The PRD's acceptance criteria (AC-01–AC-20) are the product-level release gates. Ticket-level criteria below implement them; the traceability table in Section 10 identifies the owning tickets.
 
-**Status snapshot (2026-11-16):** Stages 1–5 are partially implemented; Stages 6–10 have not started. Stage 5 now includes durable MongoDB message acceptance, atomic sequence increments, a pending outbox state stored with each message, Kafka publishing/retry, and sender acknowledgments. The code and unit tests build locally, but MongoDB/Kafka integration and container startup have not been verified against live services. Stage 4 includes local profile persistence and per-username file locking. Remaining acceptance gaps are noted below.
+**Status snapshot (2026-11-17):** Stages 1–3 are complete; Stages 4–5 are partial; Stages 6–10 have not started. Added shared-protocol edge-case tests, a PMD cognitive-complexity gate, a Copil profile/lock session and console TLS login, opt-in live MongoDB/Kafka integration coverage, configurable TLS load tests, and Stage 3 authentication/server/startup edge-case tests. Verification passed for shared-module and Mama module 100% line/branch coverage, the full healthy Compose profile, live TLS login, MongoDB/Kafka data retention across container restarts, 2,000 concurrent TLS logins, the Copil login/profile/lock lifecycle, and live message persistence/sequencing/Kafka publishing. Broader Stage 5 message-pipeline failure/restart tests remain open.
 
 ---
 
@@ -14,7 +14,7 @@ Every ticket in this plan must follow these strict rules:
 
 * **TDD (Red / Green / Refactor):** You must write a failing unit or integration test first (**Red**), write the simplest code to pass that test (**Green**), and clean up the code while keeping all tests green (**Refactor**).
 * **Full Test Coverage (100%):** Every new line, branch, and edge case must be covered by automated tests (verified via JaCoCo).
-* **Cognitive Complexity < 10:** Every method must stay simple, flat, and easy to read (verified via SonarLint/Checkstyle). Avoid deep `if/else` nesting or complex loops; extract small helper methods instead.
+* **Cognitive Complexity < 10:** Every method must stay simple, flat, and easy to read (enforced at Maven `verify` by PMD's CognitiveComplexity rule, which reports at 10). Avoid deep `if/else` nesting or complex loops; extract small helper methods instead.
 * **CLEAN & DRY:** Each class and method has one clear job. Shared logic (like wire protocol models and packet readers) lives in a common module so nothing is written twice.
 
 ---
@@ -25,11 +25,11 @@ This table shows the order of work, which tickets block other tickets, and where
 
 | Stage | Module | Summary | Status | Blockers (Must Finish First) | Can Run in Parallel With |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **1** | `mesaj-common` | Multi-module setup, DTOs & Binary Wire Codec | **Partial** | None | None (Core Foundation) |
-| **2** | Infrastructure | Docker Compose (MongoDB, Kafka, `Mama` container) | **Partial** | Stage 1 (MSJ-101) | Stage 3, Stage 4 |
+| **1** | `mesaj-common` | Multi-module setup, DTOs & Binary Wire Codec | **Done** | None | None (Core Foundation) |
+| **2** | Infrastructure | Docker Compose (MongoDB, Kafka, `Mama` container) | **Done** | Stage 1 (MSJ-101) | Stage 3, Stage 4 |
 | **3** | `mesaj-mama` | TLS Socket Server, Virtual Threads & User Auth | **Partial** | Stage 1 | Stage 2, Stage 4 |
 | **4** | `mesaj-copil` | Local Profile Persistence & Single-User File Lock | **Partial** | Stage 1 | Stage 2, Stage 3 |
-| **5** | `mesaj-mama` | MongoDB Persistence, Ordering & Kafka Producer | **Not started** | Stage 2, Stage 3 | Stage 6 |
+| **5** | `mesaj-mama` | MongoDB Persistence, Ordering & Kafka Producer | **Partial** | Stage 2, Stage 3 | Stage 6 |
 | **6** | `mesaj-copil` | TLS Socket Client & Background Event Dispatcher | **Not started** | Stage 3, Stage 4 | Stage 5 |
 | **7** | `mesaj-mama` | Kafka Consumer Batch Push & Read Receipt Sync | **Not started** | Stage 5 | Stage 8 |
 | **8** | `mesaj-copil` | Local SQLite/H2 Idempotency & Sequence Sorting | **Not started** | Stage 4, Stage 6 | Stage 7 |
@@ -42,9 +42,9 @@ This table shows the order of work, which tickets block other tickets, and where
 
 ### Stage 1: Shared Foundation (`mesaj-common`)
 
-Implementation notes (2026-11-16): The root Maven project now has `mesaj-common`, `mesaj-mama`, and `mesaj-copil` modules targeting Java 25. `mesaj-common` contains the nine immutable protocol records and length-prefixed JSON encoder/decoder; contract tests exercise round trips and basic valid/invalid frame handling. Class-level Javadocs were added. `mvn clean test` passes with JaCoCo 0.8.16. Stage 1 is **partially complete**: the tests do not yet cover all required malformed JSON, missing fields, fragmented reads, EOF, and constructor-validation cases; `mvn clean verify` currently fails the 100% JaCoCo line/branch threshold, and the planned cognitive-complexity gate is not configured.
+Implementation notes (2026-11-16): The Java 25 Maven modules, nine immutable protocol records, and length-prefixed JSON encoder/decoder are in place. Expanded tests cover protocol round trips and required-field validation, malformed/unknown/missing-field JSON, fragmented reads, truncated headers/payloads, empty and oversized frames, and UTF-8 payloads. `mvn clean verify` passes with 100% line and branch coverage in `mesaj-common`; PMD's CognitiveComplexity rule is wired into Maven `verify`.
 
-**Ticket status:** MSJ-101 is partial (Java 25 multi-module Maven build and JaCoCo threshold are configured; cognitive-complexity enforcement is not). MSJ-102 and MSJ-103 are implemented, but their specified malformed-input, constructor-validation, fragmented-read, EOF, and 100% coverage tests remain incomplete.
+**Ticket status:** MSJ-101, MSJ-102, and MSJ-103 are complete against their stage acceptance criteria. The 100% JaCoCo gate currently applies to `mesaj-common`; full-project coverage remains a separate gap for later server/client stages.
 
 #### **MSJ-101: Initialize Multi-Module Java 25 Project & Quality Gates**
 * **Goal:** Set up the parent build with `mesaj-common`, `mesaj-mama`, and `mesaj-copil`, plus automated checks for 100% coverage and Cognitive Complexity < 10.
@@ -77,7 +77,7 @@ Implementation notes (2026-11-16): The root Maven project now has `mesaj-common`
 
 ### Stage 2: Infrastructure & Container Orchestration
 
-Implementation notes (2026-11-16): Added `docker-compose.yml` for MongoDB and single-node Kafka in KRaft mode, health checks, persistent volumes, and configurable message-topic creation. Added the Mama multi-stage Dockerfile and runtime dependency packaging, `.env.example`, `.dockerignore`, ignore rules for local environment files and TLS keys, and setup/security notes in `README.md` and `docs/infrastructure.md`. The optional Mama profile mounts a user-provided PKCS12 keystore read-only and waits for MongoDB health and Kafka topic initialization. `docker compose --env-file .env.example config -q` passes. The earlier attempt to start containers failed while pulling public images because Docker Hub returned “authentication required - incorrect username or password”; consequently service health, persistence, topic initialization, and restarts have not been verified. MSJ-201 and Stage 2 are **partially complete**.
+Implementation notes (2026-11-16): The full Mama Compose profile built and started successfully; MongoDB, Kafka, and Mama reached healthy status and `kafka-init` created the configured topic. A live TLS login succeeded. MongoDB probe data and a Kafka record survived independent container restarts, and a login after the MongoDB restart retained the permanent UUID while issuing a fresh session UUID. MSJ-201 and Stage 2 are **done**.
 
 #### **MSJ-201: Docker Compose Setup for MongoDB, Kafka & Mama**
 * **Goal:** Configure local containers with persistent storage volumes so offline messages and user records survive restarts.
@@ -92,9 +92,9 @@ Implementation notes (2026-11-16): Added `docker-compose.yml` for MongoDB and si
 
 ### Stage 3: Backend Core & Authentication (`mesaj-mama`)
 
-Implementation notes (2026-11-16): Implemented `SessionRegistry` with per-user/per-session concurrent maps and atomic registration/removal; MongoDB user mapping and a unique username index with atomic find-or-create upsert; `AuthService` issuing a stable permanent UUID and a new session UUID per login; authenticated `GET_USERS`; a class-keyed packet dispatcher; PKCS12 TLS configuration; and a TLS socket server using Java 25 virtual threads. `MamaApplication` wires MongoDB and TLS configuration, and Compose mounts a configured keystore read-only. Tests cover auth behavior through an in-memory repository, registry stress and concurrent remove/register races, connection cleanup, configuration validation, and 50 concurrent TLS logins plus plaintext rejection. The Mama module builds with its runtime dependencies and `docker compose --env-file .env.example config -q` passes. Stage 3 is **partially complete**: the MongoDB repository has not been verified against a live MongoDB instance, TLS/load behavior beyond the 50-client test is unverified, and 100% coverage and the planned complexity gate have not been met.
+Implementation notes (2026-11-17): Implemented the session registry, MongoDB user repository, login/directory handlers, TLS socket server, and virtual-thread connection handling. Tests exercise MongoDB duplicate-username races and invalid repository data/configuration, authentication and disconnect cleanup, unsupported/pre-login requests, dispatcher/context behavior, and TLS setup, lifecycle, rejection, and close-failure paths. Startup tests cover resource wiring, server lifecycle, and shutdown behavior. Mama module JaCoCo coverage is 100% for lines (500/500) and branches (278/278), enforced by the Maven `verify` gate. Live MongoDB integration verified stable user identity, fresh session IDs, and directory lookup. TLS checks cover 2,000 simultaneous authenticated clients, plaintext rejection, and disconnect cleanup. The Mama Compose service also completed a live TLS login. Stage 3 is **done**; the container is verified under Stage 2.
 
-**Ticket status:** MSJ-301 implementation and concurrent registry tests are in place; full coverage/quality gates remain outstanding. MSJ-302 login and directory behavior are implemented, but live MongoDB integration and 100% coverage are outstanding. MSJ-303 TLS framing, virtual-thread connections, cleanup, and a 50-client integration test are in place; the planned thousands-of-clients load test and full release criteria remain outstanding.
+**Ticket status:** MSJ-301 and MSJ-302 implementations and behavioral checks are in place, including MongoDB duplicate-key recovery, stable permanent identities, fresh session IDs, and offline directory results. MSJ-303 has passed TLS authentication under 2,000 concurrent clients, plaintext rejection, lifecycle checks, and disconnect cleanup. Stage 3 meets the module-wide line and branch coverage gate.
 
 #### **MSJ-301: Build Thread-Safe Multi-Device Session Registry**
 * **Goal:** Track active client connections using `ConcurrentHashMap<PermanentUuid, ConcurrentHashMap<SessionUuid, ClientSession>>`.
@@ -127,7 +127,7 @@ Implementation notes (2026-11-16): Implemented `SessionRegistry` with per-user/p
 
 ### Stage 4: Client Local Setup & Instance Locking (`mesaj-copil`)
 
-Implementation notes (2026-11-16): Implemented `Profile` and `ProfileRepository` for local JSON profiles, with atomic writes, cross-process write coordination, and OS-level file permission restrictions. Added `UserInstanceLock` with hashed per-username lock paths, `FileChannel.tryLock()`, and shutdown cleanup. Copil tests cover profile save/list/update/corruption and lock acquisition/release. Stage 4 is **partially complete**: the JSON is not encrypted, and the planned integration into the Copil application startup/login flow is pending.
+Implementation notes (2026-11-16): Implemented `Profile`/`ProfileRepository` and `UserInstanceLock`, with atomic writes, cross-process coordination, restricted local permissions, per-username locks, and shutdown cleanup. `CopilProfileSession` composes locking with saved-profile lookup and post-login profile persistence. The console `CopilApplication` now uses that session for a TLS login; its integration test verifies the login exchange, persisted profile, and released lock. Stage 4 remains **partial** because Copil module test coverage is below its 100% acceptance criterion.
 
 #### **MSJ-401: Implement Local User Profile Storage**
 * **Goal:** Save and load local user profiles (`username`, `permanentUuid`, `sessionUuid`) on disk.
@@ -151,7 +151,9 @@ Implementation notes (2026-11-16): Implemented `Profile` and `ProfileRepository`
 
 ### Stage 5: Backend Message Persistence & Kafka Routing (`mesaj-mama`)
 
-Implementation notes (2026-11-16): **Implemented; live-service integration remains unverified.** Messages and their pending outbox status are persisted together in one MongoDB document; per-conversation sequence numbers use MongoDB atomic increments. The background publisher routes records to Kafka by recipient UUID and only marks them published after broker acknowledgment. MongoDB/Kafka behavior has not been integration-tested against live services.
+Implementation notes (2026-11-16): The live integration test passed against Compose MongoDB and Kafka. It verifies login/directory persistence, concurrent sequence assignment for 20 messages, idempotent duplicate handling and conflicting duplicate rejection, recipient-keyed Kafka publication, and outbox state changes. Unit tests cover outbox retry behavior, and MongoDB/Kafka data survived container restarts. Stage 5 remains **partial** because Mama module coverage is below 100% and the live tests do not yet exercise all message-pipeline failure/restart cases.
+
+**Ticket status:** MSJ-501 and MSJ-502 implementation and primary live MongoDB/Kafka behavior are verified; broader fault/restart scenarios and module coverage remain open.
 
 #### **MSJ-501: Implement MongoDB Message Store & Monotonic Sequence Generator**
 * **Goal:** Persist incoming messages durably in MongoDB with a strictly increasing sequence number per 1-to-1 conversation.

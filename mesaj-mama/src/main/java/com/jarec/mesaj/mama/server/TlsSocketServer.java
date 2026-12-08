@@ -20,10 +20,11 @@ import java.util.logging.Logger;
 
 public final class TlsSocketServer implements AutoCloseable {
     private static final Logger LOGGER = Logger.getLogger(TlsSocketServer.class.getName());
+    private static final int CONNECTION_BACKLOG = 4096;
     private final SSLServerSocketFactory socketFactory;
     private final int port;
     private final ClientConnectionHandler connectionHandler;
-    private final ExecutorService clientExecutor = Executors.newVirtualThreadPerTaskExecutor();
+    private final ExecutorService clientExecutor;
     private final Set<Socket> clientSockets = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean closed = new AtomicBoolean();
@@ -32,12 +33,19 @@ public final class TlsSocketServer implements AutoCloseable {
 
     public TlsSocketServer(SSLServerSocketFactory socketFactory, int port,
                            ClientConnectionHandler connectionHandler) {
-        if (socketFactory == null || connectionHandler == null || port < 0 || port > 65535) {
+        this(socketFactory, port, connectionHandler, Executors.newVirtualThreadPerTaskExecutor());
+    }
+
+    TlsSocketServer(SSLServerSocketFactory socketFactory, int port,
+                    ClientConnectionHandler connectionHandler, ExecutorService clientExecutor) {
+        if (socketFactory == null || connectionHandler == null || clientExecutor == null
+                || port < 0 || port > 65535) {
             throw new IllegalArgumentException("socketFactory, connectionHandler and a valid port are required");
         }
         this.socketFactory = socketFactory;
         this.port = port;
         this.connectionHandler = connectionHandler;
+        this.clientExecutor = clientExecutor;
     }
 
     public void start() throws IOException {
@@ -45,7 +53,7 @@ public final class TlsSocketServer implements AutoCloseable {
             throw new IllegalStateException("server cannot be started more than once or after closing");
         }
         try (SSLServerSocket listeningSocket =
-                     (SSLServerSocket) socketFactory.createServerSocket(port)) {
+                     (SSLServerSocket) socketFactory.createServerSocket(port, CONNECTION_BACKLOG)) {
             serverSocket.set(listeningSocket);
             listening.countDown();
             acceptClients(listeningSocket);
@@ -115,29 +123,43 @@ public final class TlsSocketServer implements AutoCloseable {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
-        ServerSocket listeningSocket = serverSocket.get();
-        IOException closeFailure = null;
-        if (listeningSocket != null) {
-            try {
-                listeningSocket.close();
-            } catch (IOException exception) {
-                closeFailure = exception;
-            }
-        }
-        for (Socket client : clientSockets) {
-            try {
-                client.close();
-            } catch (IOException exception) {
-                if (closeFailure == null) {
-                    closeFailure = exception;
-                } else {
-                    closeFailure.addSuppressed(exception);
-                }
-            }
-        }
+        IOException closeFailure = closeListeningSocket();
+        closeFailure = closeClientSockets(closeFailure);
         clientExecutor.close();
         if (closeFailure != null) {
             throw closeFailure;
         }
+    }
+
+    private IOException closeListeningSocket() {
+        ServerSocket listeningSocket = serverSocket.get();
+        if (listeningSocket == null) {
+            return null;
+        }
+        try {
+            listeningSocket.close();
+            return null;
+        } catch (IOException exception) {
+            return exception;
+        }
+    }
+
+    private IOException closeClientSockets(IOException closeFailure) {
+        for (Socket client : clientSockets) {
+            try {
+                client.close();
+            } catch (IOException exception) {
+                closeFailure = combineCloseFailures(closeFailure, exception);
+            }
+        }
+        return closeFailure;
+    }
+
+    private static IOException combineCloseFailures(IOException previousFailure, IOException nextFailure) {
+        if (previousFailure == null) {
+            return nextFailure;
+        }
+        previousFailure.addSuppressed(nextFailure);
+        return previousFailure;
     }
 }

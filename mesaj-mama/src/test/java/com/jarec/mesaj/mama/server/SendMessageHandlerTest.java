@@ -20,6 +20,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SendMessageHandlerTest {
     @Test
+    @SuppressWarnings("DataFlowIssue")
+    void rejectsMissingMessageRepository() {
+        assertThatThrownBy(() -> new SendMessageHandler(null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("messageRepository");
+    }
+
+    @Test
     void persistsAuthenticatedSenderMessageAndReturnsItsSequence() {
         UUID sender = UUID.randomUUID();
         UUID recipient = UUID.randomUUID();

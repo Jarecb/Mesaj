@@ -4,6 +4,8 @@
 
 **Mesaj** is a real-time, one-to-one desktop messaging platform engineered in **Java 25** using IntelliJ IDEA. The architecture decouples backend state management, session handling, and asynchronous message queuing from the desktop client UI across two independent modules:
 
+> **Scope note:** This document specifies the target product and acceptance criteria; it does not imply that every feature is implemented. As of 2026-11-17, Stages 1–3 are complete; Stages 4–5 remain partial. Mama meets its 100% module line and branch coverage criterion. The full Compose profile, TLS login, MongoDB/Kafka volume persistence across restarts, 2,000 concurrent TLS logins, Copil's console login/profile/lock lifecycle, and live MongoDB/Kafka message-pipeline checks have passed. Copil's 100% module coverage, broader Stage 5 failure/restart tests, the Copil UI, recipient delivery, and read receipts remain open. See the [build plan](mesaj_build_plan.md) for details.
+
 * **Module 1: Mama (Backend Server):** A containerized Docker service managing identity resolution, persistent storage (MongoDB), asynchronous message routing (Apache Kafka), and multi-device TCP session routing.
 
 * **Module 2: Copil (Desktop Client):** A JavaFX graphical user interface application providing local profile management, recipient discovery, and robust offline-first message synchronization.

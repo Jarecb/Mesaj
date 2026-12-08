@@ -65,6 +65,19 @@ On each TLS connection, send `LOGIN` first. The server responds with `LOGIN_SUCC
 
 This single-broker configuration uses replication factor 1 and plaintext Kafka listeners; it is not suitable for production.
 
-## Current validation limits
+## Validation status
 
-Stage 3's automated TLS integration test verifies 50 concurrent TLS login clients. Container health checks, topic initialization, and volume persistence still require running the Compose stack with a local keystore and available container images.
+Stage 2 is complete. The full Compose profile built and started, MongoDB, Kafka, and Mama reported healthy, and a live TLS login succeeded. Unique probe records in MongoDB and Kafka survived separate container restarts; a TLS login after the MongoDB restart reused the permanent UUID and received a fresh session UUID. Probe data and the temporary Kafka topic were removed after verification. Mama's TLS load test also passed with 2,000 concurrent clients.
+
+To run the live message-pipeline integration test, start MongoDB and Kafka as above and set these variables in the same PowerShell session. Use your local credentials from `.env` (percent-encode URI-reserved characters); do not paste credentials into shared logs:
+
+```powershell
+$env:MESAJ_TEST_MONGODB_URI = "mongodb://<encoded-user>:<encoded-password>@localhost:27017/?authSource=admin"
+$env:MESAJ_TEST_KAFKA_BOOTSTRAP_SERVERS = "localhost:9092"
+$env:MESAJ_TEST_KAFKA_TOPIC = "mesaj.messages"
+mvn --batch-mode --no-transfer-progress -pl mesaj-mama -am `
+  '-Dtest=MessagePipelineIntegrationTest' `
+  '-Dsurefire.failIfNoSpecifiedTests=false' test
+```
+
+The test uses a uniquely named temporary MongoDB database and drops it when complete. It verifies user identity/directory persistence, concurrent message sequencing, duplicate handling, Kafka publication, and outbox updates. Without these variables the test is skipped by the regular build.

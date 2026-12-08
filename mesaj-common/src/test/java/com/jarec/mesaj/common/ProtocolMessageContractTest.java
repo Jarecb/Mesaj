@@ -9,8 +9,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Verifies protocol JSON round trips and binary frame encoding and decoding.
@@ -47,16 +47,16 @@ class ProtocolMessageContractTest {
         ProtocolMessage decoded = PacketDecoder.decode(new ByteArrayInputStream(encoded));
         assertThat(decoded).isEqualTo(new LoginSuccess("alex", "user-1", "session-1"));
 
-        assertThatThrownBy(() -> PacketDecoder.decode(new ByteArrayInputStream(new byte[] {0, 0, 0, 0})))
-                .isInstanceOf(Exception.class);
+        ByteArrayInputStream emptyPayload = new ByteArrayInputStream(new byte[] {0, 0, 0, 0});
+        assertThatThrownBy(() -> PacketDecoder.decode(emptyPayload)).isInstanceOf(IllegalArgumentException.class);
 
         byte[] oversized = new byte[PacketDecoder.MAX_FRAME_SIZE + 4];
         oversized[0] = 0x00;
         oversized[1] = 0x00;
         oversized[2] = (byte) (PacketDecoder.MAX_FRAME_SIZE >>> 8);
         oversized[3] = (byte) PacketDecoder.MAX_FRAME_SIZE;
-        assertThatThrownBy(() -> PacketDecoder.decode(new ByteArrayInputStream(oversized)))
-                .isInstanceOf(Exception.class);
+        ByteArrayInputStream oversizedPayload = new ByteArrayInputStream(oversized);
+        assertThatThrownBy(() -> PacketDecoder.decode(oversizedPayload)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

@@ -2,15 +2,16 @@
 
 Mesaj is a Java desktop messaging project in development. Its planned architecture pairs **Mama**, a backend server, with **Copil**, a desktop client. The shared `mesaj-common` module contains the wire protocol and framing code used by both.
 
-> **Development status (2026-11-16):** Stages 1–5 are partially implemented. Mama has TLS login, a user directory, multi-device session tracking, durable message acceptance, per-conversation sequencing, and Kafka outbox publishing; Copil has local profile persistence and per-username instance locking. Stage 5 is unit-tested but MongoDB/Kafka behavior and the Compose stack have not been verified against live services. Stages 6–10 remain unimplemented, so this is not yet a usable end-to-end messaging application.
+> **Development status (2026-11-17):** Stages 1–3 are complete; Stages 4–5 remain partial. Mama meets its 100% module line and branch coverage criterion, and its Compose container starts healthy; a live TLS login succeeded, and MongoDB user/message data and Kafka records survived container restarts. The Copil console login/profile/lock lifecycle, 2,000 concurrent TLS logins, and live MongoDB/Kafka message-pipeline checks have passed. Copil coverage and broader Stage 5 pipeline failure/restart tests remain open. Stages 6–10 are not implemented, so this is not yet a usable end-to-end messaging application.
 
 ## Project modules
 
 | Module | Purpose | Status |
 | --- | --- | --- |
-| `mesaj-common` | Shared protocol records and binary frame codec | Implemented; contract and coverage gaps remain |
-| `mesaj-mama` | Backend server, authentication, persistence, and routing | TLS, login, directory, in-memory session registry, MongoDB message acceptance/outbox, and Kafka publisher implemented; live-service integration remains unverified |
-| `mesaj-copil` | Desktop client, local profiles, and messaging UI | Profile persistence and per-user instance lock implemented; network and UI remain |
+| `mesaj-common` | Shared protocol records and binary frame codec | Complete; all lines and branches covered, with framing and protocol validation tests |
+| Infrastructure | Docker Compose for MongoDB, Kafka, and Mama | Complete; all containers reached healthy status, TLS login succeeded, and MongoDB/Kafka data survived container restarts |
+| `mesaj-mama` | Backend server, authentication, persistence, and routing | Stage 3 complete; 100% module line/branch coverage, TLS/auth, session tracking, message persistence, sequencing, and Kafka publishing implemented; live pipeline and 2,000 concurrent TLS logins verified. Recipient delivery remains future work |
+| `mesaj-copil` | Desktop client, local profiles, and messaging UI | Partial; profile persistence, per-user locking, and a console TLS login entrypoint are implemented; module coverage is below 100%, and no background network client or UI yet |
 
 The [product requirements](docs/Mesaj_PRD.md) describe the target system. The [build plan](docs/mesaj_build_plan.md) tracks stage and ticket status.
 
@@ -21,7 +22,7 @@ The [product requirements](docs/Mesaj_PRD.md) describe the target system. The [b
 - Jackson for JSON protocol messages
 - JUnit 5 and AssertJ for tests
 - JaCoCo for code coverage
-- Stage 2 infrastructure: Docker Compose for MongoDB and Kafka (configuration only; runtime startup not verified)
+- Stage 2 infrastructure: Docker Compose for MongoDB and Kafka, plus the Mama container; health, TLS login, and MongoDB/Kafka volume persistence across container restarts verified
 - Remaining: Kafka batch delivery and acknowledgments, read receipts, Copil networking, local message storage, and JavaFX UI
 
 ## Build and test
@@ -43,10 +44,10 @@ mvn --batch-mode --no-transfer-progress -pl mesaj-copil -am test
 The Stage 3 module and its shared dependency were verified with:
 
 ```shell
-mvn --batch-mode --no-transfer-progress -pl mesaj-mama -am package
+mvn --batch-mode --no-transfer-progress -pl mesaj-mama -am verify
 ```
 
-This runs the shared-module tests and 13 Mama tests, including a TLS integration test with 50 concurrent logins. Compose configuration also validates with `docker compose --env-file .env.example config -q`. These checks do not verify a live MongoDB repository or start the containers. The configured JaCoCo gate requires 100% line and branch coverage; `mvn clean verify` remains blocked by incomplete shared-module coverage. The planned cognitive-complexity gate is not configured.
+`mvn clean verify` passes, including the shared and Mama modules' 100% line/branch JaCoCo gates and the Maven PMD cognitive-complexity check (methods must stay below 10). The full Compose profile built and started healthy; a live TLS login worked, and probe records in MongoDB and Kafka survived container restarts. Mama also passed a 2,000-concurrent-TLS-login test. Copil's console TLS login/profile/lock lifecycle is covered by an integration test. A live integration test verified MongoDB user login/directory behavior, 20 concurrent message sequence assignments, duplicate-message handling, Kafka publication using the recipient UUID key, and outbox state updates. That integration test is opt-in and requires `MESAJ_TEST_MONGODB_URI`, `MESAJ_TEST_KAFKA_BOOTSTRAP_SERVERS`, and `MESAJ_TEST_KAFKA_TOPIC`; it is skipped in the regular build when those variables are absent. Copil module coverage remains below 100%.
 
 ## Local infrastructure
 
@@ -67,7 +68,7 @@ docker compose --profile mama up --build -d
 docker compose --profile mama ps
 ```
 
-`.env` and `/.secrets/` are ignored by Git; `.env.example` contains placeholders, not usable credentials. Mama requires the PKCS12 keystore and only accepts TLS connections; configure client trust for the certificate before connecting. These development settings are not production-ready: Kafka has no authentication or TLS, and the sample MongoDB account is a local root account. Never commit real credentials. Container startup, MongoDB/Kafka health checks, and volume persistence have not been verified here; see [Local Infrastructure](docs/infrastructure.md) for details.
+`.env` and `/.secrets/` are ignored by Git; `.env.example` contains placeholders, not usable credentials. Mama requires the PKCS12 keystore and only accepts TLS connections; configure client trust for the certificate before connecting. These development settings are not production-ready: Kafka has no authentication or TLS, and the sample MongoDB account is a local root account. Never commit real credentials. See [Local Infrastructure](docs/infrastructure.md) for setup and verified restart-persistence checks.
 
 ## Wire protocol
 

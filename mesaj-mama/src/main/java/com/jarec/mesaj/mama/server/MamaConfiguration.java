@@ -34,19 +34,19 @@ public record MamaConfiguration(
 
     @Override
     public boolean equals(Object other) {
-        return this == other || other instanceof MamaConfiguration(
-                int otherPort,
-                String otherMongoUri,
-                Path otherTlsKeyStore,
-                char[] otherTlsKeyStorePassword,
-                String otherKafkaBootstrapServers,
-                String otherKafkaMessagesTopic)
-                && port == otherPort
-                && Objects.equals(mongoUri, otherMongoUri)
-                && Objects.equals(tlsKeyStore, otherTlsKeyStore)
-                && Arrays.equals(tlsKeyStorePassword, otherTlsKeyStorePassword)
-                && Objects.equals(kafkaBootstrapServers, otherKafkaBootstrapServers)
-                && Objects.equals(kafkaMessagesTopic, otherKafkaMessagesTopic);
+        if (this == other) {
+            return true;
+        }
+        if (!(other instanceof MamaConfiguration(_, _, _, _, _, _))) {
+            return false;
+        }
+        MamaConfiguration configuration = (MamaConfiguration) other;
+        return port == configuration.port
+                && Objects.equals(mongoUri, configuration.mongoUri)
+                && Objects.equals(tlsKeyStore, configuration.tlsKeyStore)
+                && Arrays.equals(tlsKeyStorePassword, configuration.tlsKeyStorePassword)
+                && Objects.equals(kafkaBootstrapServers, configuration.kafkaBootstrapServers)
+                && Objects.equals(kafkaMessagesTopic, configuration.kafkaMessagesTopic);
     }
 
     @Override

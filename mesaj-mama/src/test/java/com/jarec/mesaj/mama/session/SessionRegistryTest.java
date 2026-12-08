@@ -99,16 +99,16 @@ class SessionRegistryTest {
     @SuppressWarnings("DataFlowIssue")
     void rejectsNullSessionsAndIdentifiers() {
         SessionRegistry registry = new SessionRegistry();
+        UUID identifier = UUID.randomUUID();
+        DataOutputStream output = new DataOutputStream(OutputStream.nullOutputStream());
 
         assertThatIllegalArgumentException().isThrownBy(() -> registry.register(null));
-        assertThatIllegalArgumentException().isThrownBy(() -> registry.unregister(null, UUID.randomUUID()));
-        assertThatIllegalArgumentException().isThrownBy(() -> registry.unregister(UUID.randomUUID(), null));
+        assertThatIllegalArgumentException().isThrownBy(() -> registry.unregister(null, identifier));
+        assertThatIllegalArgumentException().isThrownBy(() -> registry.unregister(identifier, null));
         assertThatIllegalArgumentException().isThrownBy(() -> registry.getActiveSessions(null));
-        assertThatIllegalArgumentException().isThrownBy(() -> new ClientSession(null, UUID.randomUUID(),
-                new DataOutputStream(OutputStream.nullOutputStream())));
-        assertThatIllegalArgumentException().isThrownBy(() -> new ClientSession(UUID.randomUUID(), null,
-                new DataOutputStream(OutputStream.nullOutputStream())));
-        assertThatIllegalArgumentException().isThrownBy(() -> new ClientSession(UUID.randomUUID(), UUID.randomUUID(), null));
+        assertThatIllegalArgumentException().isThrownBy(() -> new ClientSession(null, identifier, output));
+        assertThatIllegalArgumentException().isThrownBy(() -> new ClientSession(identifier, null, output));
+        assertThatIllegalArgumentException().isThrownBy(() -> new ClientSession(identifier, identifier, null));
     }
 
     private static ClientSession session(UUID permanentUuid) {

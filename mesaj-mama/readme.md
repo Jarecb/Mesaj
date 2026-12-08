@@ -1,138 +1,79 @@
 # Mesaj Mama
 
-`mesaj-mama` is the backend service for Mesaj. It listens for authenticated TLS clients, validates login requests, tracks active sessions per user, and serves the roster of known users.
+`mesaj-mama` is the backend service for Mesaj. It accepts TLS clients, authenticates usernames, tracks active sessions, serves the registered user directory, and accepts messages into MongoDB before publishing them to Kafka.
 
-This module is the server side of the project and is intentionally narrow: the current implementation focuses on connection handling, authentication, and session tracking. Message persistence, Kafka routing, and client-side chat flows are still planned for later stages.
+Mama currently implements the server-side foundation and Stage 5 message acceptance/outbox publishing. Live MongoDB/Kafka integration checks passed for user login/directory lookup, concurrent message sequencing, duplicate handling, recipient-keyed publishing, and outbox state. The Compose Mama container starts healthy, accepts a live TLS login, and MongoDB/Kafka data persisted across container restarts. Recipient delivery, delivery acknowledgments, read receipts, and the Copil network client remain unimplemented.
 
 ## What it does
 
-At a high level, Mama does four things:
+Mama currently:
 
-1. Accepts TLS socket connections from clients.
-2. Decodes length-prefixed JSON packets from the wire protocol.
-3. Authenticates users and manages active device sessions.
-4. Returns the user directory to authenticated clients.
+1. Accepts TLS socket connections and handles each connection on a Java 25 virtual thread.
+2. Reads and writes length-prefixed JSON packets using the shared `mesaj-common` codec.
+3. Authenticates clients, tracks multiple sessions per permanent user UUID, and serves the registered-user directory.
+4. Persists authenticated `SEND_MSG` packets in MongoDB with a server-assigned conversation sequence number.
+5. Acknowledges a sender with `MESSAGE_RECEIVED` after MongoDB stores the message, then publishes pending outbox records to Kafka asynchronously.
 
-## Startup flow
+## Startup and configuration
 
-`MamaApplication` is the startup point. It loads configuration from environment variables:
+`MamaApplication` loads these environment variables:
 
-- `MAMA_PORT`
-- `MONGODB_URI`
-- `MAMA_TLS_KEYSTORE_PATH`
-- `MAMA_TLS_KEYSTORE_PASSWORD`
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `MAMA_PORT` | No | `9090` | TLS listener port |
+| `MONGODB_URI` | Yes | — | MongoDB connection URI |
+| `MAMA_TLS_KEYSTORE_PATH` | Yes | — | Path to the PKCS12 TLS keystore |
+| `MAMA_TLS_KEYSTORE_PASSWORD` | Yes | — | Keystore password |
+| `KAFKA_BOOTSTRAP_SERVERS` | No | `localhost:9092` | Kafka bootstrap servers |
+| `KAFKA_MESSAGES_TOPIC` | No | `mesaj.messages` | Topic for accepted messages |
 
-It then:
+The application creates the TLS context, MongoDB user and message repositories, Kafka publisher, outbox worker, and TLS socket server. In Docker Compose, Mama uses `kafka:29092` and the configured MongoDB URI. See [Local Infrastructure](../docs/infrastructure.md) for local setup.
 
-- builds a PKCS12 TLS context,
-- opens a MongoDB client,
-- creates an `AuthService` backed by `MongoUserRepository`,
-- creates a `SessionRegistry`,
-- starts `TlsSocketServer` with a `ClientConnectionHandler`.
+## Login and session tracking
 
-The server uses Java 25 virtual threads to handle each accepted client in its own task, which keeps the connection loop lightweight even with many simultaneous clients.
+On each connection, `ClientConnectionHandler` reads framed protocol packets and dispatches them to packet handlers:
 
-## Network model
+1. The client sends `LOGIN` with a username.
+2. `AuthService` resolves or creates a MongoDB user. A user's permanent UUID is reused, and each login receives a fresh session UUID.
+3. Mama registers the session and returns `LOGIN_SUCCESS` containing both UUIDs.
+4. An authenticated client can send `GET_USERS`; Mama returns all registered username-to-permanent-UUID mappings, including offline users.
 
-The wire protocol is binary and framed with a simple length prefix. Each packet is:
+`SessionRegistry` maps each permanent user UUID to its active session UUIDs and sessions. Disconnect cleanup unregisters only the closed session.
 
-- 4-byte big-endian payload length
-- UTF-8 JSON payload
+## Message acceptance and Kafka outbox
 
-`PacketDecoder` reads that format and maps the JSON into the `ProtocolMessage` hierarchy. `PacketEncoder` writes the same format back out to clients.
+An authenticated client can send `SEND_MSG`. Mama derives the sender identity from the authenticated session rather than trusting a sender UUID in the packet. `MongoMessageRepository` assigns a monotonic sequence number for the conversation and stores the message with a `PENDING` outbox status in the same MongoDB document. Repeated message IDs with matching content return the existing stored message; reusing an ID with different content is rejected.
 
-The protocol is built around a sealed interface plus record-based packet types such as:
+After MongoDB persistence succeeds, Mama responds to the sender with `MESSAGE_RECEIVED` and the assigned sequence number. Kafka publishing is handled separately by `OutboxWorker`: it scans up to 100 pending records about once per second, publishes each record using the recipient permanent UUID as its Kafka key, and marks it `PUBLISHED` only after broker acknowledgment. Failed records are logged and left pending for retry.
 
-- `LOGIN`
-- `LOGIN_SUCCESS`
-- `GET_USERS`
-- `USER_LIST`
-- `SEND_MSG`
-- `MESSAGE_RECEIVED`
-- `BATCH_DELIVERY`
-- `ACK_BATCH`
+This is server acceptance and broker publishing, not recipient delivery. No Kafka consumer, offline batch delivery, `ACK_BATCH` handling, delivered status, or read-receipt flow is implemented yet.
+
+## Wire protocol and implemented packets
+
+Each packet consists of a 4-byte big-endian payload length followed by a UTF-8 JSON `ProtocolMessage`. Shared packet records and framing code are in `mesaj-common`.
+
+The protocol defines:
+
+- `LOGIN` and `LOGIN_SUCCESS`
+- `GET_USERS` and `USER_LIST`
+- `SEND_MSG` and `MESSAGE_RECEIVED`
+- `BATCH_DELIVERY` and `ACK_BATCH`
 - `READ_RECEIPT_UPDATE`
 
-Only the login and user-directory flow are currently implemented.
-
-## Connection handling
-
-When a client connects, `TlsSocketServer` accepts the socket and hands it to a virtual-thread task. `ClientConnectionHandler.handle(...)` then reads one framed packet at a time from the client socket.
-
-Each connection has a `ConnectionContext` that stores:
-
-- the socket output stream,
-- whether the client is authenticated,
-- the active `ClientSession` once login succeeds.
-
-During the loop, a `PacketDispatcher` looks up the correct handler for the packet class and invokes it.
-
-## Login and auth flow
-
-The current server logic supports `LOGIN` and `GET_USERS`:
-
-1. Client sends `LOGIN` with a username.
-2. `AuthService.login(...)` calls `UserRepository.findOrCreate(username)`.
-3. `MongoUserRepository` uses a MongoDB collection with a unique index on `username` and an atomic upsert to keep the user stable.
-4. The user gets a permanent UUID reused across sessions and a fresh session UUID for that login.
-5. The server returns `LOGIN_SUCCESS` containing both UUID values.
-
-This is the important identity split in Mesaj:
-
-- `permanentUuid`: stable identity of the user
-- `sessionUuid`: unique identity of that specific connected client instance
-
-A user may have multiple active sessions at the same time, and Mama tracks them separately.
-
-## Session tracking
-
-`SessionRegistry` stores active sessions as a nested map:
-
-- key: permanent user UUID
-- value: map of session UUID to `ClientSession`
-
-That means a user can be online from multiple devices at once, and each session has its own outbound stream and login lifecycle.
-
-When a client disconnects, the handler unregisters the session in a `finally` block, removing that socket from the active registry.
-
-## User directory
-
-Once a session is authenticated, a client may send `GET_USERS`.
-
-The handler checks that the client is logged in and then calls `AuthService.getUsers()`, which delegates to `MongoUserRepository.listUsers()`. The repository reads all registered users and returns a map of username -> permanentUuid.
-
-The response is `USER_LIST`, which is used by the client to show a roster of contacts, even when some users are offline.
-
-## Current state of the module
-
-This module already implements the core server foundation for Stage 3 of the project plan:
-
-- TLS server socket
-- virtual-thread per client connection
-- packet decoding/dispatch
-- login flow
-- session registry
-- authenticated user directory lookup
-
-It does not yet implement:
-
-- persistent message storage in MongoDB
-- Kafka-based delivery and retry
-- offline batch delivery
-- read-receipt synchronization
-- multi-device message acknowledgments
-
-Those are planned follow-on stages for `mesaj-mama`.
+Mama currently handles login, directory requests, and message acceptance. The remaining packet types are defined by the shared protocol but do not yet have delivery or read-state behavior in Mama.
 
 ## Key files
 
-- `MamaApplication.java` — entry point and wiring
-- `TlsSocketServer.java` — TLS accept loop and virtual-thread dispatch
-- `ClientConnectionHandler.java` — packet read loop and auth routing
-- `PacketDispatcher.java` — class-based packet dispatch
-- `AuthService.java` — login and user-directory logic
-- `MongoUserRepository.java` — MongoDB-backed user store
-- `SessionRegistry.java` — active-session tracking
-- `ClientSession.java` — per-session connection state
+- `MamaApplication.java` — application wiring and service lifecycle
+- `server/TlsSocketServer.java` — TLS accept loop and virtual-thread dispatch
+- `server/ClientConnectionHandler.java` — packet loop, login, and dispatch
+- `server/SendMessageHandler.java` — authenticated message acceptance and acknowledgment
+- `auth/AuthService.java` and `auth/MongoUserRepository.java` — identity and user directory
+- `message/MongoMessageRepository.java` — durable messages and pending outbox records
+- `message/MongoSequenceGenerator.java` — per-conversation sequence allocation
+- `message/OutboxWorker.java` and `message/KafkaMessagePublisher.java` — Kafka publishing and retry
+- `session/SessionRegistry.java` — active per-user sessions
 
-In short, `mesaj-mama` is the Mesaj authentication and session server: it accepts secure client sockets, verifies users, tracks live device sessions, and exposes the roster of registered users.
+## Current implementation limits
+
+Stage 3 meets 100% module-wide line and branch coverage, enforced by the Maven `verify` gate. Stage 5's MongoDB/Kafka message pipeline has passed a live integration test, and its MongoDB/Kafka volume data survived container restarts. Mama also passed a 2,000-client TLS login test. Broader Stage 5 message-pipeline failure/restart cases remain open. Message delivery to clients and delivery/read state are future work. Copil has a basic console login, but its background network client and graphical application are not implemented. See the [build plan](../docs/mesaj_build_plan.md) for stage status and acceptance gaps.
