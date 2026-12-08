@@ -4,7 +4,7 @@ This build plan breaks down the development of the **Mesaj** messaging system in
 
 The PRD's acceptance criteria (AC-01–AC-20) are the product-level release gates. Ticket-level criteria below implement them; the traceability table in Section 10 identifies the owning tickets.
 
-**Status snapshot (2026-12-08):** Stages 1–3 are complete; Stages 4–5 are partial; Stages 6–10 have not started. Recent work expanded Copil profile-corruption, validation, lock-release, and TLS login failure tests. Mama Stage 5 tests now cover persistence failure without acknowledgment, pending outbox retry after worker recreation, and an opt-in live MongoDB/Kafka failure/restart path. Shared-module and Mama module 100% line/branch coverage gates pass. Existing infrastructure checks verified the healthy Compose profile, TLS login, MongoDB/Kafka data retention across container restarts, 2,000 concurrent TLS logins, and live message persistence/sequencing/Kafka publishing. Copil remains below its 100% coverage acceptance criterion; the expanded live Stage 5 scenario has not been run in this environment.
+**Status snapshot (2026-12-08):** Stages 1–3 are complete; Stages 4–5 are partial; Stage 6 is implemented; Stages 7–10 have not started. Recent work expanded Copil profile-corruption, validation, lock-release, and TLS login failure tests, and added the TLS network worker, virtual-thread packet loops, outbound queue, and event bus. Mama Stage 5 tests now cover persistence failure without acknowledgment, pending outbox retry after worker recreation, and an opt-in live MongoDB/Kafka failure/restart path. Shared-module and Mama module 100% line/branch coverage gates pass. Existing infrastructure checks verified the healthy Compose profile, TLS login, MongoDB/Kafka data retention across container restarts, 2,000 concurrent TLS logins, and live message persistence/sequencing/Kafka publishing. Copil remains below its 100% coverage acceptance criterion; the expanded live Stage 5 scenario has not been run in this environment.
 
 ---
 
@@ -30,7 +30,7 @@ This table shows the order of work, which tickets block other tickets, and where
 | **3** | `mesaj-mama` | TLS Socket Server, Virtual Threads & User Auth | **Done** | Stage 1 | Stage 2, Stage 4 |
 | **4** | `mesaj-copil` | Local Profile Persistence & Single-User File Lock | **Partial** | Stage 1 | Stage 2, Stage 3 |
 | **5** | `mesaj-mama` | MongoDB Persistence, Ordering & Kafka Producer | **Partial** | Stage 2, Stage 3 | Stage 6 |
-| **6** | `mesaj-copil` | TLS Socket Client & Background Event Dispatcher | **Not started** | Stage 3, Stage 4 | Stage 5 |
+| **6** | `mesaj-copil` | TLS Socket Client & Background Event Dispatcher | **Implemented** | Stage 3, Stage 4 | Stage 5 |
 | **7** | `mesaj-mama` | Kafka Consumer Batch Push & Read Receipt Sync | **Not started** | Stage 5 | Stage 8 |
 | **8** | `mesaj-copil` | Local SQLite/H2 Idempotency & Sequence Sorting | **Not started** | Stage 4, Stage 6 | Stage 7 |
 | **9** | `mesaj-copil` | JavaFX MVVM UI & Delivery Status Indicators | **Not started** | Stage 6, Stage 8 | Stage 7 |
@@ -182,7 +182,7 @@ Implementation notes (2026-12-08): The live integration test previously passed a
 
 ### Stage 6: Client Network Worker (`mesaj-copil`)
 
-Implementation notes (2026-12-08): **Not started.** No TLS client, background packet loop, outbound queue, or packet event bus has been implemented. This stage depends on Stage 3 and Stage 4.
+Implementation notes (2026-12-08): **Implemented.** `MesajNetworkClient` provides TLS connection management, dedicated virtual-thread reader/writer loops, a thread-safe outbound queue, and `PacketEventBus` notifications. `CopilApplication` now performs login through the network client.
 
 #### **MSJ-601: Build Non-Blocking TLS Client & Background Packet Loop**
 * **Goal:** Connect `Copil` to `Mama` over TLS and read/write packets on Virtual Threads without touching the JavaFX UI thread.

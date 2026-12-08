@@ -1,19 +1,20 @@
 package com.jarec.mesaj.copil;
 
-import com.jarec.mesaj.common.PacketDecoder;
-import com.jarec.mesaj.common.PacketEncoder;
 import com.jarec.mesaj.common.protocol.Login;
 import com.jarec.mesaj.common.protocol.LoginSuccess;
 import com.jarec.mesaj.common.protocol.ProtocolMessage;
 import com.jarec.mesaj.copil.local.CopilProfileSession;
 import com.jarec.mesaj.copil.local.Profile;
+import com.jarec.mesaj.copil.network.MesajNetworkClient;
 
 import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLSocket;
 import java.io.Console;
 import java.io.IOException;
 import java.security.NoSuchAlgorithmException;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 public final class CopilApplication {
@@ -62,8 +63,9 @@ public final class CopilApplication {
             session.savedProfile().ifPresentOrElse(
                     profile -> output.accept("Found saved profile for " + profile.username() + "."),
                     () -> output.accept("No saved profile found; Mama will register this username if it is new."));
-            try (SSLSocket socket = connect(host, port, sslContext)) {
-                LoginSuccess login = authenticate(socket, username);
+            try (MesajNetworkClient networkClient = new MesajNetworkClient(host, port, sslContext)) {
+                networkClient.connect();
+                LoginSuccess login = authenticate(networkClient, username);
                 session.saveLoginProfile(new Profile(login.username(),
                         java.util.UUID.fromString(login.permanentUuid()),
                         java.util.UUID.fromString(login.sessionUuid())));
@@ -83,33 +85,29 @@ public final class CopilApplication {
         return username;
     }
 
-    private static SSLSocket connect(String host, int port, SSLContext sslContext) throws IOException {
-        if (host == null || host.isBlank() || port < 1 || port > 65535 || sslContext == null) {
-            throw new IllegalArgumentException("a host, valid Mama port, and TLS context are required");
-        }
-        SSLSocket socket = (SSLSocket) sslContext.getSocketFactory().createSocket(host, port);
+    private static LoginSuccess authenticate(MesajNetworkClient networkClient, String username) throws IOException {
+        CountDownLatch responseReceived = new CountDownLatch(1);
+        AtomicReference<ProtocolMessage> response = new AtomicReference<>();
+        AtomicReference<Throwable> networkFailure = new AtomicReference<>();
+        networkClient.addPacketListener(packet -> {
+            response.set(packet);
+            responseReceived.countDown();
+        });
+        networkClient.addErrorListener(networkFailure::set);
+        networkClient.send(new Login(username));
         try {
-            socket.startHandshake();
-            return socket;
-        } catch (IOException exception) {
-            closeSocketAfterHandshakeFailure(socket, exception);
-            throw exception;
+            if (!responseReceived.await(10, TimeUnit.SECONDS)) {
+                throw new IOException("Mama did not respond to login");
+            }
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IOException("login response wait interrupted", exception);
         }
-    }
-
-    private static void closeSocketAfterHandshakeFailure(SSLSocket socket, IOException handshakeFailure) {
-        try {
-            socket.close();
-        } catch (IOException closeFailure) {
-            handshakeFailure.addSuppressed(closeFailure);
+        if (networkFailure.get() != null) {
+            throw new IOException("TLS connection failed during login", networkFailure.get());
         }
-    }
-
-    private static LoginSuccess authenticate(SSLSocket socket, String username) throws IOException {
-        socket.getOutputStream().write(PacketEncoder.encode(new Login(username)));
-        socket.getOutputStream().flush();
-        ProtocolMessage response = PacketDecoder.decode(socket.getInputStream());
-        if (!(response instanceof LoginSuccess(String responseUsername, String permanentUuid, String sessionUuid))
+        if (!(response.get() instanceof LoginSuccess(
+                String responseUsername, String permanentUuid, String sessionUuid))
                 || !username.equals(responseUsername)) {
             throw new IOException("Mama returned an invalid login response");
         }

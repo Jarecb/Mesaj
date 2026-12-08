@@ -2,7 +2,7 @@
 
 Mesaj is a Java desktop messaging project in development. Its planned architecture pairs **Mama**, a backend server, with **Copil**, a desktop client. The shared `mesaj-common` module contains the wire protocol and framing code used by both.
 
-> **Development status (2026-12-08):** Stages 1–3 are complete; Stages 4–5 remain partial. Mama meets its 100% module line and branch coverage criterion, and prior checks verified its healthy Compose container, live TLS login, and MongoDB/Kafka persistence across restarts. Copil profile, lock, and TLS login tests now include additional corrupt-data and failed-login cases, but Copil remains below its 100% coverage acceptance criterion. Stage 5 unit tests now cover persistence failure and outbox retry after worker recreation; the updated opt-in live failure/restart scenario has not been run here. Stages 6–10 are not implemented, so this is not yet a usable end-to-end messaging application.
+> **Development status (2026-12-08):** Stages 1–3 are complete; Stages 4–5 remain partial; Stage 6 is implemented. Mama meets its 100% module line and branch coverage criterion, and prior checks verified its healthy Compose container, live TLS login, and MongoDB/Kafka persistence across restarts. Stage 5 unit tests cover persistence failure and outbox retry after worker recreation. Stage 6 adds the Copil virtual-thread TLS network client, outbound queue, and packet event bus; its 100% disconnect/error branch coverage is still outstanding. Copil profile, lock, and TLS login tests include corrupt-data and failed-login cases, but the Copil module remains below its 100% coverage acceptance criterion. Stages 7–10 are not implemented, so this is not yet a usable end-to-end messaging application.
 
 ## Project modules
 
@@ -11,7 +11,7 @@ Mesaj is a Java desktop messaging project in development. Its planned architectu
 | `mesaj-common` | Shared protocol records and binary frame codec | Complete; all lines and branches covered, with framing and protocol validation tests |
 | Infrastructure | Docker Compose for MongoDB, Kafka, and Mama | Complete; all containers reached healthy status, TLS login succeeded, and MongoDB/Kafka data survived container restarts |
 | `mesaj-mama` | Backend server, authentication, persistence, and routing | Stages 3 complete and 5 partial; 100% module line/branch coverage, TLS/auth, session tracking, message persistence, sequencing, and Kafka publishing implemented; prior live pipeline and 2,000 concurrent TLS logins verified. Updated pipeline failure/restart test awaits live execution. Recipient delivery remains future work |
-| `mesaj-copil` | Desktop client, local profiles, and messaging UI | Partial; profile persistence, per-user locking, and a console TLS login entrypoint are implemented; module coverage is below 100%, and no background network client or UI yet |
+| `mesaj-copil` | Desktop client, local profiles, and messaging UI | Partial; profile persistence, per-user locking, virtual-thread TLS networking, outbound packet queue, packet event bus, and console TLS login are implemented; local message storage and UI remain future work |
 
 The [product requirements](docs/Mesaj_PRD.md) describe the target system. The [build plan](docs/mesaj_build_plan.md) tracks stage and ticket status.
 
@@ -23,7 +23,7 @@ The [product requirements](docs/Mesaj_PRD.md) describe the target system. The [b
 - JUnit 5 and AssertJ for tests
 - JaCoCo for code coverage
 - Stage 2 infrastructure: Docker Compose for MongoDB and Kafka, plus the Mama container; health, TLS login, and MongoDB/Kafka volume persistence across container restarts verified
-- Remaining: Kafka batch delivery and acknowledgments, read receipts, Copil networking, local message storage, and JavaFX UI
+- Remaining: Kafka batch delivery and acknowledgments, read receipts, Copil local message storage, and JavaFX UI
 
 ## Build and test
 
@@ -82,4 +82,4 @@ Supported packet types:
 - `BATCH_DELIVERY` and `ACK_BATCH`
 - `READ_RECEIPT_UPDATE`
 
-The shared packet records and frame codec, with their contract tests, are in `mesaj-common`. Mama handles `LOGIN`, `GET_USERS`, and `SEND_MSG`: login reuses a user's permanent UUID and issues a fresh session UUID; authenticated clients can request all registered users and submit messages. A sender receives `MESSAGE_RECEIVED` only after MongoDB stores the message and its pending outbox state. The background outbox worker publishes to Kafka using the recipient UUID as key, and retries records not marked published. Active TLS connections are tracked per permanent user UUID. Recipient delivery, acknowledgments, read receipts, and the Copil client are not implemented.
+The shared packet records and frame codec, with their contract tests, are in `mesaj-common`. Mama handles `LOGIN`, `GET_USERS`, and `SEND_MSG`: login reuses a user's permanent UUID and issues a fresh session UUID; authenticated clients can request all registered users and submit messages. A sender receives `MESSAGE_RECEIVED` only after MongoDB stores the message and its pending outbox state. The background outbox worker publishes to Kafka using the recipient UUID as key, and retries records not marked published. Active TLS connections are tracked per permanent user UUID. Copil uses a virtual-thread TLS reader/writer, thread-safe outbound queue, and asynchronous packet event bus for network I/O. Recipient delivery, acknowledgments, read receipts, local message storage, and the JavaFX UI remain unimplemented.
