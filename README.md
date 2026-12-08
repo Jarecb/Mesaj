@@ -2,7 +2,7 @@
 
 Mesaj is a Java desktop messaging project in development. Its planned architecture pairs **Mama**, a backend server, with **Copil**, a desktop client. The shared `mesaj-common` module contains the wire protocol and framing code used by both.
 
-> **Development status (2026-11-17):** Stages 1–3 are complete; Stages 4–5 remain partial. Mama meets its 100% module line and branch coverage criterion, and its Compose container starts healthy; a live TLS login succeeded, and MongoDB user/message data and Kafka records survived container restarts. The Copil console login/profile/lock lifecycle, 2,000 concurrent TLS logins, and live MongoDB/Kafka message-pipeline checks have passed. Copil coverage and broader Stage 5 pipeline failure/restart tests remain open. Stages 6–10 are not implemented, so this is not yet a usable end-to-end messaging application.
+> **Development status (2026-12-08):** Stages 1–3 are complete; Stages 4–5 remain partial. Mama meets its 100% module line and branch coverage criterion, and prior checks verified its healthy Compose container, live TLS login, and MongoDB/Kafka persistence across restarts. Copil profile, lock, and TLS login tests now include additional corrupt-data and failed-login cases, but Copil remains below its 100% coverage acceptance criterion. Stage 5 unit tests now cover persistence failure and outbox retry after worker recreation; the updated opt-in live failure/restart scenario has not been run here. Stages 6–10 are not implemented, so this is not yet a usable end-to-end messaging application.
 
 ## Project modules
 
@@ -10,7 +10,7 @@ Mesaj is a Java desktop messaging project in development. Its planned architectu
 | --- | --- | --- |
 | `mesaj-common` | Shared protocol records and binary frame codec | Complete; all lines and branches covered, with framing and protocol validation tests |
 | Infrastructure | Docker Compose for MongoDB, Kafka, and Mama | Complete; all containers reached healthy status, TLS login succeeded, and MongoDB/Kafka data survived container restarts |
-| `mesaj-mama` | Backend server, authentication, persistence, and routing | Stage 3 complete; 100% module line/branch coverage, TLS/auth, session tracking, message persistence, sequencing, and Kafka publishing implemented; live pipeline and 2,000 concurrent TLS logins verified. Recipient delivery remains future work |
+| `mesaj-mama` | Backend server, authentication, persistence, and routing | Stages 3 complete and 5 partial; 100% module line/branch coverage, TLS/auth, session tracking, message persistence, sequencing, and Kafka publishing implemented; prior live pipeline and 2,000 concurrent TLS logins verified. Updated pipeline failure/restart test awaits live execution. Recipient delivery remains future work |
 | `mesaj-copil` | Desktop client, local profiles, and messaging UI | Partial; profile persistence, per-user locking, and a console TLS login entrypoint are implemented; module coverage is below 100%, and no background network client or UI yet |
 
 The [product requirements](docs/Mesaj_PRD.md) describe the target system. The [build plan](docs/mesaj_build_plan.md) tracks stage and ticket status.
@@ -47,7 +47,7 @@ The Stage 3 module and its shared dependency were verified with:
 mvn --batch-mode --no-transfer-progress -pl mesaj-mama -am verify
 ```
 
-`mvn clean verify` passes, including the shared and Mama modules' 100% line/branch JaCoCo gates and the Maven PMD cognitive-complexity check (methods must stay below 10). The full Compose profile built and started healthy; a live TLS login worked, and probe records in MongoDB and Kafka survived container restarts. Mama also passed a 2,000-concurrent-TLS-login test. Copil's console TLS login/profile/lock lifecycle is covered by an integration test. A live integration test verified MongoDB user login/directory behavior, 20 concurrent message sequence assignments, duplicate-message handling, Kafka publication using the recipient UUID key, and outbox state updates. That integration test is opt-in and requires `MESAJ_TEST_MONGODB_URI`, `MESAJ_TEST_KAFKA_BOOTSTRAP_SERVERS`, and `MESAJ_TEST_KAFKA_TOPIC`; it is skipped in the regular build when those variables are absent. Copil module coverage remains below 100%.
+`mvn clean verify` passes, including the shared and Mama modules' 100% line/branch JaCoCo gates and the Maven PMD cognitive-complexity check (methods must stay below 10). Prior Compose checks verified healthy services, live TLS login, and MongoDB/Kafka persistence across restarts. Mama's Stage 5 unit tests now cover persistence failure and outbox retry after worker recreation. Its live integration test is opt-in and requires `MESAJ_TEST_MONGODB_URI`, `MESAJ_TEST_KAFKA_BOOTSTRAP_SERVERS`, and `MESAJ_TEST_KAFKA_TOPIC`; it is skipped in the regular build when those variables are absent. The updated live test covers failed Kafka publication remaining pending and succeeding after worker recreation, but that path has not been run here. Copil's integration/unit tests now cover additional profile corruption, invalid connection, and failed login cleanup paths; Copil module coverage remains below 100%.
 
 ## Local infrastructure
 

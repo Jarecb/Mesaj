@@ -5,6 +5,7 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
+import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
@@ -34,15 +35,21 @@ public final class UserInstanceLock implements AutoCloseable {
     }
 
     public static Optional<UserInstanceLock> tryAcquire(Path lockDirectory, String username) throws IOException {
+        return tryAcquire(lockDirectory, username, FileChannel::open, LocalFilePermissions::restrict);
+    }
+
+    static Optional<UserInstanceLock> tryAcquire(
+            Path lockDirectory, String username, FileChannelOpener channelOpener,
+            PermissionRestrictor permissionRestrictor) throws IOException {
         if (lockDirectory == null || username == null || username.isBlank()) {
             throw new IllegalArgumentException("lockDirectory and a non-blank username are required");
         }
         Files.createDirectories(lockDirectory);
-        LocalFilePermissions.restrict(lockDirectory, true);
+        permissionRestrictor.restrict(lockDirectory, true);
         Path lockFile = lockDirectory.resolve(lockFileName(username));
-        FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        FileChannel channel = channelOpener.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
         try {
-            LocalFilePermissions.restrict(lockFile, false);
+            permissionRestrictor.restrict(lockFile, false);
             FileLock lock = tryLock(channel);
             if (lock == null) {
                 channel.close();
@@ -64,13 +71,32 @@ public final class UserInstanceLock implements AutoCloseable {
     }
 
     private static String lockFileName(String username) {
+        return lockFileName(username, () -> MessageDigest.getInstance("SHA-256"));
+    }
+
+    static String lockFileName(String username, DigestProvider digestProvider) {
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
+            byte[] digest = digestProvider.create()
                     .digest(username.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest) + ".lock";
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("SHA-256 is not available", exception);
         }
+    }
+
+    @FunctionalInterface
+    interface DigestProvider {
+        MessageDigest create() throws NoSuchAlgorithmException;
+    }
+
+    @FunctionalInterface
+    interface FileChannelOpener {
+        FileChannel open(Path path, OpenOption... options) throws IOException;
+    }
+
+    @FunctionalInterface
+    interface PermissionRestrictor {
+        void restrict(Path path, boolean directory) throws IOException;
     }
 
     private void closeAtShutdown() {
@@ -86,20 +112,28 @@ public final class UserInstanceLock implements AutoCloseable {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
+        removeShutdownHook(shutdownHook, hook -> Runtime.getRuntime().removeShutdownHook(hook));
+
+        closeResources(lock::release, channel::close);
+    }
+
+    static void removeShutdownHook(Thread shutdownHook, ShutdownHookRemover remover) {
         try {
-            Runtime.getRuntime().removeShutdownHook(shutdownHook);
+            remover.remove(shutdownHook);
         } catch (IllegalStateException _) {
             // The JVM is already shutting down; the registered hook will finish cleanup.
         }
+    }
 
+    static void closeResources(LockReleaser lockReleaser, ChannelCloser channelCloser) throws IOException {
         IOException closeFailure = null;
         try {
-            lock.release();
+            lockReleaser.release();
         } catch (IOException exception) {
             closeFailure = exception;
         }
         try {
-            channel.close();
+            channelCloser.close();
         } catch (IOException exception) {
             if (closeFailure == null) {
                 closeFailure = exception;
@@ -110,5 +144,20 @@ public final class UserInstanceLock implements AutoCloseable {
         if (closeFailure != null) {
             throw closeFailure;
         }
+    }
+
+    @FunctionalInterface
+    interface ShutdownHookRemover {
+        void remove(Thread hook);
+    }
+
+    @FunctionalInterface
+    interface LockReleaser {
+        void release() throws IOException;
+    }
+
+    @FunctionalInterface
+    interface ChannelCloser {
+        void close() throws IOException;
     }
 }

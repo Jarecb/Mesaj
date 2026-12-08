@@ -12,6 +12,7 @@ import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,8 +45,8 @@ class MessagePipelineIntegrationTest {
             try {
                 verifyUserLoginAndDirectory(database);
                 StoredMessage publishedMessage = persistConcurrentMessages(database);
-                publishAndVerifyKafkaRecord(bootstrapServers, topic, publishedMessage);
-                markOutboxPublished(database, publishedMessage);
+                publishAndVerifyKafkaRecord(database, bootstrapServers, topic, publishedMessage);
+                assertOutboxPublished(database, publishedMessage);
             } finally {
                 database.drop();
             }
@@ -97,9 +98,19 @@ class MessagePipelineIntegrationTest {
     }
 
     private static void publishAndVerifyKafkaRecord(
-            String bootstrapServers, String topic, StoredMessage message) throws Exception {
-        try (KafkaMessagePublisher publisher = new KafkaMessagePublisher(bootstrapServers, topic)) {
-            publisher.publish(message);
+            MongoDatabase database, String bootstrapServers, String topic, StoredMessage message) {
+        try (OutboxWorker failedWorker = new OutboxWorker(
+                new MongoMessageRepository(database), _ -> {
+                    throw new IOException("simulated Kafka outage");
+                })) {
+            failedWorker.publishPendingMessages();
+        }
+        assertThat(new MongoMessageRepository(database).pendingOutbox(MESSAGE_COUNT))
+                .hasSize(MESSAGE_COUNT);
+
+        try (KafkaMessagePublisher publisher = new KafkaMessagePublisher(bootstrapServers, topic);
+             OutboxWorker restartedWorker = new OutboxWorker(new MongoMessageRepository(database), publisher)) {
+            restartedWorker.publishPendingMessages();
         }
 
         Properties properties = new Properties();
@@ -126,11 +137,8 @@ class MessagePipelineIntegrationTest {
         }
     }
 
-    private static void markOutboxPublished(MongoDatabase database, StoredMessage publishedMessage) {
+    private static void assertOutboxPublished(MongoDatabase database, StoredMessage publishedMessage) {
         MongoMessageRepository repository = new MongoMessageRepository(database);
-        List<StoredMessage> pending = repository.pendingOutbox(MESSAGE_COUNT);
-        assertThat(pending).hasSize(MESSAGE_COUNT);
-        pending.forEach(message -> repository.markPublished(message.messageId()));
         assertThat(repository.pendingOutbox(MESSAGE_COUNT)).isEmpty();
         assertThat(publishedMessage.sequenceNumber()).isBetween(1L, (long) MESSAGE_COUNT);
     }

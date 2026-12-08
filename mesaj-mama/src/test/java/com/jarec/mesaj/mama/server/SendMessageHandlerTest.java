@@ -92,6 +92,32 @@ class SendMessageHandlerTest {
         assertThat(saves).hasValue(0);
     }
 
+    @Test
+    void doesNotAcknowledgeWhenMessagePersistenceFails() {
+        RuntimeException failure = new IllegalStateException("database unavailable");
+        MessageRepository repository = new MessageRepository() {
+            @Override
+            public StoredMessage save(UUID senderPermanentUuid, SendMessage message) {
+                throw failure;
+            }
+
+            @Override
+            public List<StoredMessage> pendingOutbox(int limit) {
+                return List.of();
+            }
+
+            @Override
+            public void markPublished(String messageId) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        SendMessage request = new SendMessage(UUID.randomUUID().toString(), "message-1", "hello");
+
+        assertThatThrownBy(() -> new SendMessageHandler(repository).handle(
+                request, authenticatedContext(UUID.randomUUID())))
+                .isSameAs(failure);
+    }
+
     private static ConnectionContext authenticatedContext(UUID sender) {
         ConnectionContext context = new ConnectionContext(new DataOutputStream(new ByteArrayOutputStream()));
         context.authenticate(new ClientSession(sender, UUID.randomUUID(),

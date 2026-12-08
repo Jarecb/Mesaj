@@ -28,12 +28,19 @@ final class LocalFilePermissions {
     }
 
     static void restrict(Path path, boolean directory) throws IOException {
-        if (Files.getFileAttributeView(path, PosixFileAttributeView.class) != null) {
-            Files.setPosixFilePermissions(path, directory ? DIRECTORY_PERMISSIONS : FILE_PERMISSIONS);
+        restrict(directory,
+                Files.getFileAttributeView(path, PosixFileAttributeView.class),
+                Files.getFileAttributeView(path, AclFileAttributeView.class),
+                Files.getFileAttributeView(path, FileOwnerAttributeView.class));
+    }
+
+    static void restrict(
+            boolean directory, PosixFileAttributeView posixView,
+            AclFileAttributeView aclView, FileOwnerAttributeView ownerView) throws IOException {
+        if (posixView != null) {
+            posixView.setPermissions(directory ? DIRECTORY_PERMISSIONS : FILE_PERMISSIONS);
             return;
         }
-        AclFileAttributeView aclView = Files.getFileAttributeView(path, AclFileAttributeView.class);
-        FileOwnerAttributeView ownerView = Files.getFileAttributeView(path, FileOwnerAttributeView.class);
         if (aclView == null || ownerView == null) {
             throw new IOException("File system cannot restrict local Mesaj storage permissions");
         }

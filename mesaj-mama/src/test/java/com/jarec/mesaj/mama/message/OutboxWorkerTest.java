@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -68,6 +69,28 @@ class OutboxWorkerTest {
         }
     }
 
+    @Test
+    void retriesPendingMessageAfterWorkerRestart() {
+        StoredMessage message = message();
+        TestRepository repository = new TestRepository(message);
+        AtomicInteger publishAttempts = new AtomicInteger();
+        try (OutboxWorker worker = new OutboxWorker(repository, _ -> {
+            publishAttempts.incrementAndGet();
+            throw new IOException("broker unavailable");
+        })) {
+            worker.publishPendingMessages();
+        }
+        assertThat(repository.pending).containsExactly(message);
+
+        try (OutboxWorker restartedWorker = new OutboxWorker(repository, _ -> publishAttempts.incrementAndGet())) {
+            restartedWorker.publishPendingMessages();
+        }
+
+        assertThat(publishAttempts).hasValue(2);
+        assertThat(repository.published).containsExactly(message.messageId());
+        assertThat(repository.pending).isEmpty();
+    }
+
     private static StoredMessage message() {
         UUID sender = UUID.randomUUID();
         UUID recipient = UUID.randomUUID();
@@ -76,14 +99,14 @@ class OutboxWorkerTest {
     }
 
     private static final class TestRepository implements MessageRepository {
-        private final List<StoredMessage> pending;
+        private final ArrayList<StoredMessage> pending;
         private final java.util.ArrayList<String> published = new java.util.ArrayList<>();
         private final java.util.concurrent.CountDownLatch loaded = new java.util.concurrent.CountDownLatch(1);
         private boolean failLoading;
         private boolean failMarking;
 
         private TestRepository(StoredMessage... pending) {
-            this.pending = List.of(pending);
+            this.pending = new ArrayList<>(List.of(pending));
         }
 
         @Override
@@ -97,7 +120,7 @@ class OutboxWorkerTest {
             if (failLoading) {
                 throw new IllegalStateException("database unavailable");
             }
-            return pending;
+            return List.copyOf(pending);
         }
 
         @Override
@@ -106,6 +129,7 @@ class OutboxWorkerTest {
                 throw new IllegalStateException("database unavailable");
             }
             published.add(messageId);
+            pending.removeIf(message -> message.messageId().equals(messageId));
         }
     }
 }

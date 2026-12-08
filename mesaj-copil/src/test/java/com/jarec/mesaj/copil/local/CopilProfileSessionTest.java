@@ -92,6 +92,13 @@ class CopilProfileSessionTest {
         }
     }
 
+    @Test
+    @SuppressWarnings({"DataFlowIssue", "resource"})
+    void requiresProfileRepositoryWhenOpening() {
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> CopilProfileSession.open(null, temporaryDirectory.resolve("locks"), "alex"));
+    }
+
     private static Profile profile(String username) {
         return new Profile(username, UUID.randomUUID(), UUID.randomUUID());
     }

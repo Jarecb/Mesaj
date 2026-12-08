@@ -13,6 +13,7 @@ import javax.net.ssl.SSLSocket;
 import java.io.Console;
 import java.io.IOException;
 import java.security.NoSuchAlgorithmException;
+import java.util.Map;
 import java.util.function.Consumer;
 
 public final class CopilApplication {
@@ -20,15 +21,38 @@ public final class CopilApplication {
     }
 
     static void main(String[] args) throws IOException, NoSuchAlgorithmException {
-        Console console = System.console();
-        if (console == null) {
+        execute(args, systemConsole(), System.getenv(), SSLContext.getDefault());
+    }
+
+    static void execute(String[] args, ConsoleIO console, Map<String, String> environment, SSLContext sslContext)
+            throws IOException {
+        if (console == null || !console.isAvailable()) {
             throw new IllegalStateException("Copil requires an interactive console");
         }
         String username = args.length > 0 ? args[0] : promptForUsername(console);
-        String host = System.getenv().getOrDefault("COPIL_MAMA_HOST", "localhost");
-        int port = Integer.parseInt(System.getenv().getOrDefault("COPIL_MAMA_PORT", "9090"));
-        run(username, host, port, SSLContext.getDefault(), console::readLine,
-                line -> console.format("%s%n", line));
+        String host = environment.getOrDefault("COPIL_MAMA_HOST", "localhost");
+        int port = Integer.parseInt(environment.getOrDefault("COPIL_MAMA_PORT", "9090"));
+        run(username, host, port, sslContext, () -> console.readLine(null), console::writeLine);
+    }
+
+    static ConsoleIO systemConsole() {
+        Console console = System.console();
+        return new ConsoleIO() {
+            @Override
+            public boolean isAvailable() {
+                return console != null;
+            }
+
+            @Override
+            public String readLine(String prompt) {
+                return console.readLine(prompt);
+            }
+
+            @Override
+            public void writeLine(String line) {
+                console.format("%s%n", line);
+            }
+        };
     }
 
     static void run(
@@ -51,7 +75,7 @@ public final class CopilApplication {
         }
     }
 
-    private static String promptForUsername(Console console) {
+    private static String promptForUsername(ConsoleIO console) throws IOException {
         String username = console.readLine("Username: ");
         if (username == null || username.isBlank()) {
             throw new IllegalArgumentException("a non-blank username is required");
@@ -68,9 +92,16 @@ public final class CopilApplication {
             socket.startHandshake();
             return socket;
         } catch (IOException exception) {
-            try (socket) {
-                throw exception;
-            }
+            closeSocketAfterHandshakeFailure(socket, exception);
+            throw exception;
+        }
+    }
+
+    private static void closeSocketAfterHandshakeFailure(SSLSocket socket, IOException handshakeFailure) {
+        try {
+            socket.close();
+        } catch (IOException closeFailure) {
+            handshakeFailure.addSuppressed(closeFailure);
         }
     }
 
@@ -88,5 +119,13 @@ public final class CopilApplication {
     @FunctionalInterface
     interface InputLineReader {
         String readLine() throws IOException;
+    }
+
+    interface ConsoleIO {
+        boolean isAvailable();
+
+        String readLine(String prompt) throws IOException;
+
+        void writeLine(String line);
     }
 }

@@ -80,4 +80,4 @@ mvn --batch-mode --no-transfer-progress -pl mesaj-mama -am `
   '-Dsurefire.failIfNoSpecifiedTests=false' test
 ```
 
-The test uses a uniquely named temporary MongoDB database and drops it when complete. It verifies user identity/directory persistence, concurrent message sequencing, duplicate handling, Kafka publication, and outbox updates. Without these variables the test is skipped by the regular build.
+The test uses a uniquely named temporary MongoDB database and drops it when complete. It verifies user identity/directory persistence, concurrent message sequencing, duplicate handling, and recipient-keyed Kafka publication. It first simulates a Kafka publish failure and confirms the MongoDB outbox records remain pending, then creates a fresh worker and verifies successful publication marks them complete. The test is skipped when the environment variables are absent; this new failure/restart path is covered in code but has not yet been run against live services.
