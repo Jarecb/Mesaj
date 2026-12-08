@@ -35,6 +35,9 @@ final class ConnectionContext {
     }
 
     void send(ProtocolMessage message) throws IOException {
+        if (message == null) {
+            return;
+        }
         if (session == null) {
             output.write(PacketEncoder.encode(message));
             output.flush();

@@ -2,7 +2,9 @@ package com.jarec.mesaj.mama.session;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
@@ -16,6 +18,7 @@ import java.util.concurrent.TimeoutException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SessionRegistryTest {
     @Test
@@ -109,6 +112,59 @@ class SessionRegistryTest {
         assertThatIllegalArgumentException().isThrownBy(() -> new ClientSession(null, identifier, output));
         assertThatIllegalArgumentException().isThrownBy(() -> new ClientSession(identifier, null, output));
         assertThatIllegalArgumentException().isThrownBy(() -> new ClientSession(identifier, identifier, null));
+    }
+
+    @Test
+    void broadcastAttemptsEverySessionBeforeReportingIoFailures() {
+        SessionRegistry registry = new SessionRegistry();
+        UUID userUuid = UUID.randomUUID();
+        ByteArrayOutputStream successfulOutput = new ByteArrayOutputStream();
+        registry.register(new ClientSession(userUuid, UUID.randomUUID(),
+                new DataOutputStream(successfulOutput)));
+        registry.register(new ClientSession(userUuid, UUID.randomUUID(),
+                new DataOutputStream(new OutputStream() {
+                    @Override
+                    public void write(int value) throws IOException {
+                        throw new IOException("client disconnected");
+                    }
+                })));
+
+        assertThat(org.assertj.core.api.Assertions.catchThrowable(
+                () -> registry.broadcastToUser(userUuid,
+                        new com.jarec.mesaj.common.protocol.ReadReceiptUpdate(
+                                userUuid.toString(), UUID.randomUUID().toString(), "m1", true))))
+                .isInstanceOf(IOException.class);
+        assertThat(successfulOutput.size()).isGreaterThan(0);
+    }
+
+    @Test
+    @SuppressWarnings("DataFlowIssue")
+    void validatesBroadcastArgumentsAndCombinesFailuresWhileHonoringExcludedSession() {
+        SessionRegistry registry = new SessionRegistry();
+        UUID userUuid = UUID.randomUUID();
+        ClientSession excluded = session(userUuid);
+        registry.register(excluded);
+        registry.register(new ClientSession(userUuid, UUID.randomUUID(), failingOutput()));
+        registry.register(new ClientSession(userUuid, UUID.randomUUID(), failingOutput()));
+        var update = new com.jarec.mesaj.common.protocol.ReadReceiptUpdate(
+                userUuid.toString(), UUID.randomUUID().toString(), "m1", true);
+
+        assertThatIllegalArgumentException().isThrownBy(() ->
+                registry.broadcastToSessions(null, update, null));
+        assertThatIllegalArgumentException().isThrownBy(() ->
+                registry.broadcastToSessions(userUuid, null, null));
+        assertThatThrownBy(() -> registry.broadcastToSessions(userUuid, update, excluded.sessionUuid()))
+                .isInstanceOf(IOException.class)
+                .satisfies(exception -> assertThat(exception.getSuppressed()).hasSize(1));
+    }
+
+    private static DataOutputStream failingOutput() {
+        return new DataOutputStream(new OutputStream() {
+            @Override
+            public void write(int value) throws IOException {
+                throw new IOException("client disconnected");
+            }
+        });
     }
 
     private static ClientSession session(UUID permanentUuid) {

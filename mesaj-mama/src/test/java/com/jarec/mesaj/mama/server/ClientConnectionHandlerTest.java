@@ -61,19 +61,23 @@ class ClientConnectionHandlerTest {
     }
 
     @Test
-    void leavesContextUninitializedWhenSocketOutputCannotBeOpened() throws java.io.IOException {
-        try (Socket socket = new Socket() {
+    void leavesContextUninitializedWhenSocketOutputCannotBeOpened() {
+        try (var socket = new Socket() {
             @Override
             public OutputStream getOutputStream() throws java.io.IOException {
                 throw new java.io.IOException("socket is closed");
             }
+            @Override
+            public void close() {
+                // This fake socket owns no resources, so closing it intentionally has no effect.
+            }
         }) {
-        ClientConnectionHandler handler = new ClientConnectionHandler(
-                new AuthService(fixedUserRepository()), new SessionRegistry(), new InMemoryMessageRepository());
+            ClientConnectionHandler handler = new ClientConnectionHandler(
+                    new AuthService(fixedUserRepository()), new SessionRegistry(), new InMemoryMessageRepository());
 
-        assertThatThrownBy(() -> handler.handle(socket))
-                .isInstanceOf(java.io.IOException.class)
-                .hasMessageContaining("socket is closed");
+            assertThatThrownBy(() -> handler.handle(socket))
+                    .isInstanceOf(java.io.IOException.class)
+                    .hasMessageContaining("socket is closed");
         }
     }
 
@@ -157,7 +161,7 @@ class ClientConnectionHandlerTest {
     }
 
     @Test
-    void rejectsPacketTypesNotHandledByMama() throws Exception {
+    void rejectsUnauthenticatedAckBatch() throws Exception {
         ByteArrayOutputStream requests = new ByteArrayOutputStream();
         requests.write(PacketEncoder.encode(new AckBatch(UUID.randomUUID().toString(), java.util.List.of("message"))));
         TestSocket socket = new TestSocket(new ByteArrayInputStream(requests.toByteArray()));
@@ -165,8 +169,8 @@ class ClientConnectionHandlerTest {
                 new AuthService(fixedUserRepository()), new SessionRegistry(), new InMemoryMessageRepository());
 
         assertThatThrownBy(() -> handler.handle(socket))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("unsupported packet type");
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("login is required");
         assertThat(socket.closed).isTrue();
     }
 

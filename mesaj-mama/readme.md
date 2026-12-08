@@ -2,7 +2,7 @@
 
 `mesaj-mama` is the backend service for Mesaj. It accepts TLS clients, authenticates usernames, tracks active sessions, serves the registered user directory, and accepts messages into MongoDB before publishing them to Kafka.
 
-Mama currently implements the server-side foundation and Stage 5 message acceptance/outbox publishing. Live MongoDB/Kafka integration checks passed for user login/directory lookup, concurrent message sequencing, duplicate handling, recipient-keyed publishing, and outbox state. The Compose Mama container starts healthy, accepts a live TLS login, and MongoDB/Kafka data persisted across container restarts. Recipient delivery, delivery acknowledgments, read receipts, and the Copil network client remain unimplemented.
+Mama implements the server-side foundation, Stage 5 message acceptance/outbox publishing, and Stage 7's MongoDB-backed delivery and read-receipt flow. The Mama 100% line/branch coverage and PMD gates pass; Stage 7 remains partial pending a live MongoDB/Kafka integration run. MongoDB is authoritative for recipient delivery and durable ACK state; Kafka is the asynchronous producer/outbox path, with no consumer offsets. The coordinator currently assumes one Mama process. Existing infrastructure checks cover login/directory lookup, concurrent message sequencing, duplicate handling, recipient-keyed publishing, and outbox state. The Compose Mama container starts healthy, accepts a live TLS login, and MongoDB/Kafka data persisted across container restarts.
 
 ## What it does
 
@@ -13,6 +13,9 @@ Mama currently:
 3. Authenticates clients, tracks multiple sessions per permanent user UUID, and serves the registered-user directory.
 4. Persists authenticated `SEND_MSG` packets in MongoDB with a server-assigned conversation sequence number.
 5. Acknowledges a sender with `MESSAGE_RECEIVED` after MongoDB stores the message, then publishes pending outbox records to Kafka asynchronously.
+6. On login, assigns active recipient sessions to a persisted delivery cohort and sends ordered `BATCH_DELIVERY` packets containing complete message payloads and ordering metadata.
+7. Persists each session's ACK in MongoDB, marks a message delivered only after the cohort has acknowledged it, and sends/retries `MESSAGE_DELIVERED` confirmations to the sender.
+8. Validates read receipts against stored sender/recipient membership, persists read state in MongoDB, and broadcasts `READ_RECEIPT_UPDATE` to the reader's other sessions and the conversation partner's sessions.
 
 ## Startup and configuration
 
@@ -46,7 +49,9 @@ An authenticated client can send `SEND_MSG`. Mama derives the sender identity fr
 
 After MongoDB persistence succeeds, Mama responds to the sender with `MESSAGE_RECEIVED` and the assigned sequence number. Kafka publishing is handled separately by `OutboxWorker`: it scans up to 100 pending records about once per second, publishes each record using the recipient permanent UUID as its Kafka key, and marks it `PUBLISHED` only after broker acknowledgment. Failed records are logged and left pending for retry.
 
-This is server acceptance and broker publishing, not recipient delivery. No Kafka consumer, offline batch delivery, `ACK_BATCH` handling, delivered status, or read-receipt flow is implemented yet.
+The MongoDB `delivery` fields are independent of `outbox.status`: the outbox worker may mark Kafka publication `PUBLISHED` without completing recipient delivery. Delivery stores a pending/delivered status, the session cohort, acknowledged session UUIDs, timestamps, and pending/sent sender-confirmation state. A disconnect clears a pending cohort so the next login can form a fresh cohort and redeliver. If a sender is offline, its persisted delivery confirmation is retried at login. Kafka consumer offsets are deliberately not part of this design.
+
+The delivery coordinator is synchronized only within one Mama JVM, and the active-session registry is process-local; running multiple Mama instances concurrently is not supported. The live MongoDB/Kafka integration test is opt-in and has not yet been run in this environment. Copil does not yet process/store batches or send ACKs, so full client-to-client acceptance remains future work in Stages 8–10.
 
 ## Wire protocol and implemented packets
 
@@ -58,9 +63,10 @@ The protocol defines:
 - `GET_USERS` and `USER_LIST`
 - `SEND_MSG` and `MESSAGE_RECEIVED`
 - `BATCH_DELIVERY` and `ACK_BATCH`
+- `MESSAGE_DELIVERED`
 - `READ_RECEIPT_UPDATE`
 
-Mama currently handles login, directory requests, and message acceptance. The remaining packet types are defined by the shared protocol but do not yet have delivery or read-state behavior in Mama.
+`BATCH_DELIVERY` carries ordered message IDs and full message payloads, including conversation sequence numbers. Authenticated `ACK_BATCH` packets are recorded against the persisted delivery cohort. Once every session in that cohort acknowledges a message, Mama sends `MESSAGE_DELIVERED` to the sender. `READ_RECEIPT_UPDATE` persists and synchronizes read state. These server paths have unit coverage, but still need the opt-in live MongoDB/Kafka test; Copil-side processing is deferred to later stages.
 
 ## Key files
 
@@ -69,11 +75,13 @@ Mama currently handles login, directory requests, and message acceptance. The re
 - `server/ClientConnectionHandler.java` — packet loop, login, and dispatch
 - `server/SendMessageHandler.java` — authenticated message acceptance and acknowledgment
 - `auth/AuthService.java` and `auth/MongoUserRepository.java` — identity and user directory
-- `message/MongoMessageRepository.java` — durable messages and pending outbox records
+- `message/MongoMessageRepository.java` — durable messages, Kafka outbox, recipient delivery, ACK, confirmation, and read state
+- `message/OfflineDeliveryCoordinator.java` — login batch delivery, cohort ACK handling, and sender confirmation retry
+- `message/ReadReceiptService.java` — read-state authorization, persistence, and broadcasts
 - `message/MongoSequenceGenerator.java` — per-conversation sequence allocation
 - `message/OutboxWorker.java` and `message/KafkaMessagePublisher.java` — Kafka publishing and retry
 - `session/SessionRegistry.java` — active per-user sessions
 
 ## Current implementation limits
 
-Stage 3 and the Mama module meet 100% line and branch coverage, enforced by the Maven `verify` gate. Stage 5 unit tests now verify that persistence failure produces no acknowledgment and that pending outbox messages retry after worker recreation. The opt-in MongoDB/Kafka integration test also exercises a failed publish followed by successful retry after worker recreation; that new live path is awaiting execution. Prior checks verified persistence across container restarts and a 2,000-client TLS login test. Message delivery to clients and delivery/read state are future work. Copil has a basic console login, but its background network client and graphical application are not implemented. See the [build plan](../docs/mesaj_build_plan.md) for stage status and acceptance gaps.
+Stage 7 is implemented on the Mama side, with repository/coordinator/handler tests for durable cohorts, ACK completion, sender confirmation retries, read authorization, persistence, and broadcast. Mama's 100% line/branch coverage and PMD gates pass. The opt-in Stage 7 live MongoDB/Kafka integration test has not been run against live services. Multi-Mama coordination is not provided. Prior checks verified persistence across container restarts and a 2,000-client TLS login test. Copil has a basic console login and generic background network client, but no local message store or graphical application. See the [build plan](../docs/mesaj_build_plan.md) for stage status and acceptance gaps.

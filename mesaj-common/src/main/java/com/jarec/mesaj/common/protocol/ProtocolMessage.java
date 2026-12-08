@@ -14,10 +14,11 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
         @JsonSubTypes.Type(value = UserList.class, name = "USER_LIST"),
         @JsonSubTypes.Type(value = SendMessage.class, name = "SEND_MSG"),
         @JsonSubTypes.Type(value = MessageReceived.class, name = "MESSAGE_RECEIVED"),
+        @JsonSubTypes.Type(value = MessageDelivered.class, name = "MESSAGE_DELIVERED"),
         @JsonSubTypes.Type(value = BatchDelivery.class, name = "BATCH_DELIVERY"),
         @JsonSubTypes.Type(value = AckBatch.class, name = "ACK_BATCH"),
         @JsonSubTypes.Type(value = ReadReceiptUpdate.class, name = "READ_RECEIPT_UPDATE")
 })
-public sealed interface ProtocolMessage permits Login, LoginSuccess, GetUsers, UserList, SendMessage, MessageReceived, BatchDelivery, AckBatch, ReadReceiptUpdate {
+public sealed interface ProtocolMessage permits Login, LoginSuccess, GetUsers, UserList, SendMessage, MessageReceived, MessageDelivered, BatchDelivery, AckBatch, ReadReceiptUpdate {
     String type();
 }

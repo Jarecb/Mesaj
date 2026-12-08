@@ -4,7 +4,7 @@
 
 **Mesaj** is a real-time, one-to-one desktop messaging platform engineered in **Java 25** using IntelliJ IDEA. The architecture decouples backend state management, session handling, and asynchronous message queuing from the desktop client UI across two independent modules:
 
-> **Scope note (status checked 2026-12-08):** This document specifies the target product and acceptance criteria; it does not imply that every feature is implemented. Stages 1–3 are complete; Stages 4–5 remain partial; Stage 6 is implemented. Mama meets its 100% module line and branch coverage criterion. The full Compose profile, TLS login, MongoDB/Kafka volume persistence across restarts, 2,000 concurrent TLS logins, Copil's console login/profile/lock lifecycle, and the original live MongoDB/Kafka message-pipeline checks have passed. Additional Copil profile and TLS failure-path tests, Stage 5 persistence/outbox retry tests, and the Stage 6 virtual-thread TLS network client are now in place. Copil's 100% module coverage and live verification of the new Stage 5 failure/restart scenario remain open; recipient delivery, read receipts, local message storage, and the Copil UI are not implemented. See the [build plan](mesaj_build_plan.md) for details.
+> **Scope note (status checked 2026-12-08):** This document specifies the target product and acceptance criteria; it does not imply that every feature is implemented. Stages 1–3 are complete; Stages 4–5 are partial; Stage 6 is implemented; Stage 7's Mama-side MongoDB-backed delivery and read-receipt behavior is implemented, with the Mama 100% coverage and PMD gates passing. Stage 7 remains partial pending live MongoDB/Kafka verification. MongoDB is the authoritative delivery queue; Kafka consumer offsets are intentionally not used. Persisted ACK cohorts and sender-confirmation retries are covered by unit tests. Multi-Mama coordination is not implemented. Client-side batch processing, local message storage, and the Copil UI remain future work. Copil's 100% module coverage and live verification of the Stage 5/7 integration scenarios remain open. See the [build plan](mesaj_build_plan.md) for details.
 
 * **Module 1: Mama (Backend Server):** A containerized Docker service managing identity resolution, persistent storage (MongoDB), asynchronous message routing (Apache Kafka), and multi-device TCP session routing.
 
@@ -20,7 +20,7 @@
 
 * **Persistence Layer:** MongoDB (NoSQL database for user registry, durable message persistence, and metadata)
 
-* **Message Broker:** Apache Kafka (for durable, order-guaranteed offline message queuing and routing)
+* **Message Broker:** Apache Kafka (asynchronous recipient-keyed outbox publication; MongoDB remains the authoritative delivery queue)
 
 * **Networking Protocol:** TLS-Encrypted Custom Length-Prefixed TCP Sockets (`[4-byte Length][UTF-8 JSON Payload]`)
 
@@ -39,7 +39,7 @@
 }
 ```
 
-* **`permanentUuid`**: Generated once upon initial user registration. Acts as the permanent entity identifier and Kafka partition/routing key, ensuring offline messages accumulate reliably regardless of session disconnects.
+* **`permanentUuid`**: Generated once upon initial user registration. Acts as the permanent entity identifier and Kafka partition/routing key. MongoDB remains the authoritative source for pending recipient deliveries across session disconnects.
 
 ### 3.2 In-Memory Session Registry (`Mama` Session Manager)
 
@@ -79,19 +79,21 @@ To support multi-device usage, `Mama` maintains a thread-safe active session reg
 
 * **Strict Per-Conversation Ordering:** `Mama` assigns and validates a monotonic sequence number for every message within a given conversation to guarantee strict causal ordering.
 
-* **Kafka Partitioning & Offline Storage:** Route 1-to-1 messages asynchronously through Apache Kafka using the recipient's `permanentUuid` as the partition key. This ensures all messages for a specific user land in the exact same Kafka partition, preserving strict ordering during horizontal scaling while durably retaining messages until delivered and acknowledged.
+* **Kafka Partitioning:** Route 1-to-1 messages asynchronously through Apache Kafka using the recipient's `permanentUuid` as the partition key. Kafka publication is an independent outbox path; MongoDB persists the authoritative recipient delivery state and ordering data.
 
 ### 4.5 Real-Time Push & Batch Delivery (FR-M5)
 
-* When a user connects and completes the handshake, query Kafka for all pending offline messages associated with their `permanentUuid`.
+* When a user connects and completes the handshake, query MongoDB for all pending offline messages associated with their `permanentUuid`. Kafka is used for asynchronous outbox publication, not as the recipient delivery/ACK authority.
 
-* Wrap pending messages into a `BATCH_DELIVERY` packet and push them down all active session sockets for that user.
+* Wrap pending messages in sequence order, including their IDs, content, conversation IDs, and sequence numbers, into `BATCH_DELIVERY` packets and push them to all active session sockets for that user.
 
-* Maintain in-flight tracking until explicit `ACK_BATCH` packets containing processed `messageId`s are returned by all registered recipient devices, at which point Kafka offsets are committed and the sender can be notified of full delivery.
+* Persist the active session cohort and per-session ACKs in MongoDB. Mark a message delivered and send a distinct `MESSAGE_DELIVERED` confirmation to the sender only after all sessions in that cohort acknowledge the message ID. Retry pending sender confirmations on sender login. Disconnect before completion resets the pending cohort so delivery can retry.
+
+* Delivery cohort coordination is limited to one Mama process. A multi-Mama deployment requires cross-process session/cohort coordination before it can satisfy this behavior.
 
 ### 4.6 Multi-Device Read State Synchronization (FR-M6)
 
-* When an active session marks messages as read, `Mama` persists the updated read state and queries the in-memory session registry for all concurrent `sessionUuid` connections associated with that `permanentUuid`.
+* When an active session marks messages as read, `Mama` verifies the message's stored sender/recipient membership, persists the updated read state, and queries the in-memory session registry for all concurrent `sessionUuid` connections associated with that `permanentUuid`.
 
 * Instantly broadcast a `READ_RECEIPT_UPDATE` packet across all active sessions for that user (as well as the original sender) so read states remain synchronized across every desktop client window in real time.
 
@@ -127,13 +129,13 @@ To support multi-device usage, `Mama` maintains a thread-safe active session reg
 
   * **`SENT`**: Message has been safely persisted by `Mama` (triggered upon receiving `MESSAGE_RECEIVED`). Note: `SENT` indicates server acceptance, not recipient receipt.
 
-  * **`DELIVERED`**: Message has been acknowledged by all registered recipient devices.
+  * **`DELIVERED`**: Message has been acknowledged by all sessions in its persisted delivery cohort.
 
 ## 6. Non-Functional Requirements (NFR)
 
 * **NFR-1 (Concurrency & Scale):** Utilize Java 25 Virtual Threads (`Executors.newVirtualThreadPerTaskExecutor()`) in `Mama` to handle thousands of concurrent client connections with minimal OS thread overhead.
 
-* **NFR-2 (Reliability & Durability):** Guarantee at-least-once message delivery using MongoDB persistence acknowledgments (`MESSAGE_RECEIVED`) and application-level `ACK_BATCH` handshakes backed by Kafka and MongoDB persistent volumes.
+* **NFR-2 (Reliability & Durability):** Guarantee at-least-once message delivery using MongoDB persistence acknowledgments (`MESSAGE_RECEIVED`), MongoDB-persisted `ACK_BATCH` cohorts, and persistent volumes. Kafka outbox publication is independent of recipient delivery state.
 
 * **NFR-3 (UI Responsiveness):** Ensure network I/O and database operations never block the JavaFX UI rendering thread.
 
@@ -157,9 +159,11 @@ Every packet transmitted over the TLS-encrypted TCP socket follows this exact bi
 
 * `MESSAGE_RECEIVED`: Server acknowledgment sent to the sender only after `Mama` has durably persisted the message in MongoDB (includes the assigned conversation sequence number).
 
-* `BATCH_DELIVERY`: Pushing queued offline messages (with sequence numbers) upon reconnection.
+* `BATCH_DELIVERY`: Pushing queued offline messages (message IDs, full message payloads, conversation IDs, and sequence numbers) upon reconnection.
 
 * `ACK_BATCH`: Client confirmation containing an array of successfully processed `messageId`s.
+
+* `MESSAGE_DELIVERED`: Sender confirmation after all sessions in the persisted recipient cohort acknowledge the message.
 
 * `READ_RECEIPT_UPDATE`: Synchronizing message read states across a user's concurrent active sessions and notifying the sender.
 
@@ -175,7 +179,7 @@ The product is accepted when the following criteria are met:
 * **AC-06 — Durable message acceptance and ordering:** Mama persists each accepted message before returning `MESSAGE_RECEIVED`; a persistence failure produces no success acknowledgment. Mama assigns a strictly increasing sequence number per conversation and clients cannot override it.
 * **AC-07 — Kafka routing:** Persisted messages are published asynchronously with the recipient's `permanentUuid` as the Kafka key. Failed publication is retried without losing the durably accepted message.
 * **AC-08 — Batch delivery:** On connection, all pending messages for the recipient are sent in `BATCH_DELIVERY` packets to its active sessions, retaining conversation sequence numbers and order.
-* **AC-09 — Delivery confirmation:** A message is marked `DELIVERED` and its Kafka offset is committed only after every active session included in that delivery batch acknowledges its processed message IDs. Disconnects before acknowledgment leave messages eligible for redelivery.
+* **AC-09 — Delivery confirmation:** A message is marked `DELIVERED` in MongoDB and the sender receives `MESSAGE_DELIVERED` only after every active session included in its persisted delivery cohort acknowledges its processed message ID. A disconnect before completion leaves the message eligible for redelivery to a new cohort. Kafka offsets are not used for recipient delivery.
 * **AC-10 — Idempotent receipt:** Reprocessing a `messageId` does not create a duplicate local message, and the client acknowledges the redelivery so Mama can clear its pending delivery.
 * **AC-11 — Delivery status:** Outgoing messages display `PENDING` until server acceptance, `SENT` after `MESSAGE_RECEIVED`, and `DELIVERED` only after the required recipient acknowledgments.
 * **AC-12 — Read-state synchronization:** A read update is persisted and broadcast to the user's other active sessions and the original sender.
