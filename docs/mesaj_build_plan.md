@@ -4,7 +4,7 @@ This build plan breaks down the development of the **Mesaj** messaging system in
 
 The PRD's acceptance criteria (AC-01–AC-20) are the product-level release gates. Ticket-level criteria below implement them; the traceability table in Section 10 identifies the owning tickets.
 
-**Status snapshot (2026-12-08):** Stages 1–3 are complete; Stages 4–5 are partial; Stage 6 is implemented; Stages 7–10 have not started. Recent work expanded Copil profile-corruption, validation, lock-release, and TLS login failure tests, and added the TLS network worker, virtual-thread packet loops, outbound queue, and event bus. Mama Stage 5 tests now cover persistence failure without acknowledgment, pending outbox retry after worker recreation, and an opt-in live MongoDB/Kafka failure/restart path. Shared-module and Mama module 100% line/branch coverage gates pass. Existing infrastructure checks verified the healthy Compose profile, TLS login, MongoDB/Kafka data retention across container restarts, 2,000 concurrent TLS logins, and live message persistence/sequencing/Kafka publishing. Copil remains below its 100% coverage acceptance criterion; the expanded live Stage 5 scenario has not been run in this environment.
+**Status snapshot (2026-12-08):** Stages 1–3 are complete; Stages 4–5 are partial; Stage 6 is implemented; Stage 7's Mama-side durable delivery and read-receipt behavior is implemented, but Stage 7 remains partial pending live MongoDB/Kafka verification; Stages 8–10 have not started. The Mama 100% line/branch coverage and PMD gates now pass. MongoDB is the authoritative delivery queue and Kafka remains the asynchronous producer/outbox path, so consumer offsets are intentionally not used. Persisted delivery cohorts, per-session ACKs, sender confirmation retry, and read state have unit tests. The coordinator and active-session registry assume a single Mama process. Existing infrastructure checks verified the healthy Compose profile, TLS login, MongoDB/Kafka data retention across container restarts, 2,000 concurrent TLS logins, and live message persistence/sequencing/Kafka publishing. Copil remains below its 100% coverage acceptance criterion; the expanded live Stage 5/7 scenarios have not been run in this environment.
 
 ---
 
@@ -31,15 +31,15 @@ This table shows the order of work, which tickets block other tickets, and where
 | **4** | `mesaj-copil` | Local Profile Persistence & Single-User File Lock | **Partial** | Stage 1 | Stage 2, Stage 3 |
 | **5** | `mesaj-mama` | MongoDB Persistence, Ordering & Kafka Producer | **Partial** | Stage 2, Stage 3 | Stage 6 |
 | **6** | `mesaj-copil` | TLS Socket Client & Background Event Dispatcher | **Implemented** | Stage 3, Stage 4 | Stage 5 |
-| **7** | `mesaj-mama` | Kafka Consumer Batch Push & Read Receipt Sync | **Not started** | Stage 5 | Stage 8 |
+| **7** | `mesaj-mama` | MongoDB Durable Batch Delivery & Read Receipt Sync | **Partial** | Stage 5 | Stage 8 |
 | **8** | `mesaj-copil` | Local SQLite/H2 Idempotency & Sequence Sorting | **Not started** | Stage 4, Stage 6 | Stage 7 |
 | **9** | `mesaj-copil` | JavaFX MVVM UI & Delivery Status Indicators | **Not started** | Stage 6, Stage 8 | Stage 7 |
 | **10** | Full System | End-to-End Multi-Device & Offline Stress Testing | **Not started** | All Stages (1–9) | None (Final Release Gate) |
 
-**Why Stages 4–5 are Partial:**
+**Why Stages 4–5 are Partial (status checked 2026-12-08):**
 
-* **Stage 4:** Profile persistence and per-user instance locking are implemented and covered by expanded tests, but Copil has not met the plan's 100% line and branch coverage acceptance criterion.
-* **Stage 5:** Persistence, ordering, Kafka routing, and unit tests are implemented; Mama's coverage gate passes. The updated opt-in MongoDB/Kafka integration scenario for failed publication and retry after worker recreation has not yet been verified against live services.
+* **Stage 4 — Partial:** Profile persistence and per-user instance locking are implemented and tested. The remaining stage gate is Copil's 100% line and branch coverage criterion, which it has not met.
+* **Stage 5 — Partial:** Persistence, ordering, Kafka routing, unit tests, and Mama's coverage gate pass. The original live MongoDB/Kafka pipeline checks passed, but the newer opt-in fault/restart scenario (failed Kafka publication followed by retry after worker recreation) has not been run against live services.
 
 ---
 
@@ -132,7 +132,7 @@ Implementation notes (2026-11-17): Implemented the session registry, MongoDB use
 
 ### Stage 4: Client Local Setup & Instance Locking (`mesaj-copil`)
 
-Implementation notes (2026-12-08): Implemented `Profile`/`ProfileRepository` and `UserInstanceLock`, with atomic writes, cross-process coordination, restricted local permissions, per-username locks, and shutdown cleanup. `CopilProfileSession` composes locking with saved-profile lookup and post-login profile persistence. The console `CopilApplication` uses that session for a TLS login; integration tests cover the login exchange, persisted profile, released lock, invalid connection settings, and mismatched login response cleanup. Profile tests also cover corrupt/null/duplicate profile data and default storage paths. Stage 4 remains **partial** because Copil module test coverage is below its 100% acceptance criterion.
+Implementation notes (2026-12-08): The Stage 4 features are implemented: `Profile`/`ProfileRepository` and `UserInstanceLock` provide atomic writes, cross-process coordination, restricted local permissions, per-username locks, and shutdown cleanup. `CopilProfileSession` combines locking with saved-profile lookup and post-login profile persistence. The console `CopilApplication` uses that session for TLS login; integration tests cover login, profile persistence, lock release, invalid connection settings, and mismatched-response cleanup. Profile tests cover corrupt/null/duplicate data and default storage paths. **Stage 4 is still partial:** Copil has not met the stage's required 100% line and branch coverage gate.
 
 #### **MSJ-401: Implement Local User Profile Storage**
 * **Goal:** Save and load local user profiles (`username`, `permanentUuid`, `sessionUuid`) on disk.
@@ -156,7 +156,7 @@ Implementation notes (2026-12-08): Implemented `Profile`/`ProfileRepository` and
 
 ### Stage 5: Backend Message Persistence & Kafka Routing (`mesaj-mama`)
 
-Implementation notes (2026-12-08): The live integration test previously passed against Compose MongoDB and Kafka, verifying login/directory persistence, concurrent sequence assignment for 20 messages, idempotent duplicate handling and conflicting duplicate rejection, recipient-keyed Kafka publication, and outbox state changes. New unit tests verify persistence errors prevent an acknowledgment and that a pending message retries after worker recreation. The opt-in live test now also checks that a failed Kafka publish remains pending and is retried by a recreated worker; that updated scenario has not been run here. Mama module line/branch coverage is already 100%; Stage 5 remains **partial** pending live verification of the new fault/restart path.
+Implementation notes (2026-12-08): The original live integration test passed against Compose MongoDB and Kafka, verifying login/directory persistence, concurrent sequence assignment for 20 messages, idempotent duplicate handling and conflicting duplicate rejection, recipient-keyed Kafka publication, and outbox state changes. Unit tests verify persistence errors prevent an acknowledgment and a pending message retries after worker recreation. **Stage 5 is still partial:** Mama's 100% line/branch coverage gate passes, but the newer opt-in live fault/restart scenario (Kafka publish failure followed by retry after worker recreation) has not been run against live services.
 
 **Ticket status:** MSJ-501 and MSJ-502 implementation and primary live MongoDB/Kafka behavior are verified. The module coverage gate passes; live verification of the new fault/restart scenario remains open.
 
@@ -197,16 +197,16 @@ Implementation notes (2026-12-08): **Implemented.** `MesajNetworkClient` provide
 
 ### Stage 7: Offline Batch Push & Read Receipt Sync (`mesaj-mama`)
 
-Implementation notes (2026-12-08): **Not started.** Offline batch delivery, multi-session acknowledgment tracking, and read-receipt persistence/broadcast are not implemented. This stage depends on Stage 5.
+Implementation notes (2026-12-08): **Mama-side behavior is implemented; Stage 7 is still partial.** MongoDB is the authoritative delivery queue, separate from the Kafka outbox. Login assigns the active recipient sessions to a persisted cohort and sends ordered batches containing full message content and sequence metadata. Each session ACK is persisted; a message becomes delivered only after every cohort session ACKs, after which Mama sends a distinct `MESSAGE_DELIVERED` notice. Pending notices retry when the sender logs in. Disconnect clears an unfinished cohort so the next login can form a fresh cohort and redeliver. Read receipts validate message participants, persist state, and broadcast to the reader's other sessions and sender. Kafka consumer offsets are intentionally not used. Unit tests and Mama's 100% line/branch coverage and PMD gates pass, but the opt-in live MongoDB/Kafka delivery/read-receipt integration scenario has not been run. Coordination is process-local, so multiple Mama instances are not supported. Client-side idempotent storage and ACK behavior remain in Stage 8, and full multi-client E2E acceptance remains in Stage 10.
 
-#### **MSJ-701: Implement Offline Kafka Batch Delivery & Multi-Device ACK Tracking**
-* **Goal:** Push pending offline messages via `BATCH_DELIVERY` on login, and commit Kafka offsets + notify the sender (`DELIVERED`) only after all active recipient devices return `ACK_BATCH`.
+#### **MSJ-701: Implement Durable Offline Batch Delivery & Multi-Device ACK Tracking**
+* **Goal:** Push pending offline messages via `BATCH_DELIVERY` on login, persist each recipient session's ACK, and notify the sender (`MESSAGE_DELIVERED`) only after all sessions in the persisted cohort acknowledge.
 * **Blocker:** MSJ-502.
 * **TDD Cycle:**
-  * **Red:** Write tests for: (1) user logs in with 5 queued messages $\rightarrow$ receives `BATCH_DELIVERY`; (2) user has 2 active devices $\rightarrow$ both must send `ACK_BATCH` before Kafka offset commits and sender gets delivery confirmation; (3) user disconnects before `ACK_BATCH` $\rightarrow$ messages remain uncommitted for next login.
-  * **Green:** Implement `PendingAckTracker` and `OfflineDeliveryCoordinator`.
-  * **Refactor:** Break multi-device ACK checking into small, pure functions in `PendingAckTracker` to keep cognitive complexity under 7.
-* **Acceptance Criteria:** All pending messages are delivered to active sessions in sequence order. Track the active-session cohort for each batch; zero messages are lost on sudden disconnect, and Kafka offsets plus sender delivery confirmation occur only after every session in that cohort acknowledges the message IDs. Disconnect before acknowledgment leaves the delivery eligible for retry.
+  * **Red:** Test login batch ordering and payload, two-device ACK completion, persisted ACK state, sender-offline confirmation retry, and disconnect/relogin redelivery.
+  * **Green:** Use MongoDB delivery state and `OfflineDeliveryCoordinator`; do not commit Kafka offsets because MongoDB is the delivery authority.
+  * **Refactor:** Keep repository persistence and wire packet dispatch separate; sender confirmation state must survive disconnect/restart.
+* **Acceptance Criteria:** Pending messages are delivered in sequence order with the full payload. Persist the active-session cohort and acknowledgments; mark a message delivered only after all cohort sessions ACK. Send/retry `MESSAGE_DELIVERED` based on persisted confirmation state. Disconnect before completion leaves the message eligible for a new cohort and retry.
 
 #### **MSJ-702: Implement Multi-Device Read State Synchronization**
 * **Goal:** When one device marks messages as read, update MongoDB and broadcast `READ_RECEIPT_UPDATE` to all other active sessions of that user and the original sender.
@@ -215,7 +215,9 @@ Implementation notes (2026-12-08): **Not started.** Offline batch delivery, mult
   * **Red:** Write tests where User B has Device 1 and Device 2 online; Device 1 sends `READ_RECEIPT_UPDATE` $\rightarrow$ MongoDB updates read flag, Device 2 receives `READ_RECEIPT_UPDATE`, and original sender User A receives `READ_RECEIPT_UPDATE`.
   * **Green:** Implement `ReadReceiptService` and `ReadReceiptHandler`.
   * **Refactor:** Reuse `SessionRegistry.broadcastToUser()` helper so broadcast logic is not duplicated (DRY).
-* **Acceptance Criteria:** Read status is persisted and stays synchronized across all of the user's open windows and the original sender in real time.
+* **Acceptance Criteria:** Read status is validated against stored conversation membership, persisted, and synchronized across the reader's other open sessions and the original sender. A failure writing to one session must not prevent attempts to notify the other sessions.
+
+**Remaining Stage 7 work:** Run the opt-in live MongoDB/Kafka integration scenario. Multi-Mama coordination is not supported; if deployment is expanded beyond one Mama process, delivery cohort assignment and ACK completion must become cross-process atomic. Copil idempotent local storage and ACKs are Stage 8; end-to-end multi-client behavior is Stage 10.
 
 ---
 

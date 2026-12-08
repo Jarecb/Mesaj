@@ -8,6 +8,8 @@ import com.jarec.mesaj.common.protocol.ProtocolMessage;
 import com.jarec.mesaj.common.protocol.UserList;
 import com.jarec.mesaj.mama.auth.AuthService;
 import com.jarec.mesaj.mama.message.MessageRepository;
+import com.jarec.mesaj.mama.message.OfflineDeliveryCoordinator;
+import com.jarec.mesaj.mama.message.ReadReceiptService;
 import com.jarec.mesaj.mama.session.ClientSession;
 import com.jarec.mesaj.mama.session.SessionRegistry;
 
@@ -22,15 +24,31 @@ public final class ClientConnectionHandler {
     private final AuthService authService;
     private final SessionRegistry sessionRegistry;
     private final MessageRepository messageRepository;
+    private final OfflineDeliveryCoordinator offlineDelivery;
+    private final ReadReceiptService readReceiptService;
 
     public ClientConnectionHandler(
             AuthService authService, SessionRegistry sessionRegistry, MessageRepository messageRepository) {
-        if (authService == null || sessionRegistry == null || messageRepository == null) {
-            throw new IllegalArgumentException("authService, sessionRegistry and messageRepository must not be null");
+        this(authService, sessionRegistry, messageRepository,
+                new OfflineDeliveryCoordinator(messageRepository, sessionRegistry),
+                new ReadReceiptService(messageRepository, sessionRegistry));
+    }
+
+    public ClientConnectionHandler(
+            AuthService authService,
+            SessionRegistry sessionRegistry,
+            MessageRepository messageRepository,
+            OfflineDeliveryCoordinator offlineDelivery,
+            ReadReceiptService readReceiptService) {
+        if (authService == null || sessionRegistry == null || messageRepository == null
+                || offlineDelivery == null || readReceiptService == null) {
+            throw new IllegalArgumentException("all connection handler dependencies must not be null");
         }
         this.authService = authService;
         this.sessionRegistry = sessionRegistry;
         this.messageRepository = messageRepository;
+        this.offlineDelivery = offlineDelivery;
+        this.readReceiptService = readReceiptService;
     }
 
     public void handle(Socket socket) throws IOException {
@@ -48,12 +66,17 @@ public final class ClientConnectionHandler {
                 } catch (EOFException _) {
                     break;
                 }
-                context.send(dispatcher.dispatch(request, context));
+                ProtocolMessage response = dispatcher.dispatch(request, context);
+                context.send(response);
+                if (response instanceof LoginSuccess) {
+                    offlineDelivery.deliverPendingMessages(context.session().permanentUuid());
+                }
             }
         } finally {
             if (context != null && context.session() != null) {
                 ClientSession session = context.session();
                 sessionRegistry.unregister(session.permanentUuid(), session.sessionUuid());
+                offlineDelivery.sessionDisconnected(session.permanentUuid(), session.sessionUuid());
             }
         }
     }
@@ -63,7 +86,11 @@ public final class ClientConnectionHandler {
                 Login.class, (message, context) -> handleLogin((Login) message, context),
                 GetUsers.class, (_, context) -> handleGetUsers(context),
                 com.jarec.mesaj.common.protocol.SendMessage.class,
-                new SendMessageHandler(messageRepository)));
+                new SendMessageHandler(messageRepository),
+                com.jarec.mesaj.common.protocol.AckBatch.class,
+                new AckBatchHandler(offlineDelivery),
+                com.jarec.mesaj.common.protocol.ReadReceiptUpdate.class,
+                new ReadReceiptHandler(readReceiptService)));
     }
 
     private LoginSuccess handleLogin(Login login, ConnectionContext context) {

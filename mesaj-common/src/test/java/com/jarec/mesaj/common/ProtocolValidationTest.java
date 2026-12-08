@@ -5,6 +5,8 @@ import com.jarec.mesaj.common.protocol.BatchDelivery;
 import com.jarec.mesaj.common.protocol.GetUsers;
 import com.jarec.mesaj.common.protocol.Login;
 import com.jarec.mesaj.common.protocol.LoginSuccess;
+import com.jarec.mesaj.common.protocol.DeliveryMessage;
+import com.jarec.mesaj.common.protocol.MessageDelivered;
 import com.jarec.mesaj.common.protocol.MessageReceived;
 import com.jarec.mesaj.common.protocol.ProtocolMessage;
 import com.jarec.mesaj.common.protocol.ReadReceiptUpdate;
@@ -35,6 +37,7 @@ class ProtocolValidationTest {
         assertThat(new UserList(Map.of("alex", "user")).type()).isEqualTo("USER_LIST");
         assertThat(new SendMessage("recipient", "message", "hello").type()).isEqualTo("SEND_MSG");
         assertThat(new MessageReceived("message", "sender", 1).type()).isEqualTo("MESSAGE_RECEIVED");
+        assertThat(new MessageDelivered("message", "recipient", 1).type()).isEqualTo("MESSAGE_DELIVERED");
         assertThat(new BatchDelivery(List.of("message"), "recipient", "sender").type())
                 .isEqualTo("BATCH_DELIVERY");
         assertThat(new AckBatch("recipient", List.of("message")).type()).isEqualTo("ACK_BATCH");
@@ -92,7 +95,7 @@ class ProtocolValidationTest {
     }
 
     @Test
-    void rejectsBlankDeliveryAndReceiptFields() {
+    void rejectsBlankMessageAndBatchDeliveryFields() {
         assertThatThrownBy(() -> new MessageReceived(null, "sender", 1))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new MessageReceived(" ", "sender", 1))
@@ -111,6 +114,10 @@ class ProtocolValidationTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new BatchDelivery(List.of(), "recipient", " "))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void rejectsBlankAcknowledgmentAndReadReceiptFields() {
         assertThatThrownBy(() -> new AckBatch(null, List.of()))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AckBatch(" ", List.of()))
@@ -127,12 +134,49 @@ class ProtocolValidationTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new ReadReceiptUpdate("user", "partner", " ", true))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new MessageDelivered(null, "recipient", 1))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new MessageDelivered(" ", "recipient", 1))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new MessageDelivered("message", null, 1))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new MessageDelivered("message", " ", 1))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new MessageDelivered("message", "recipient", 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DeliveryMessage(null, "sender", "text", "conversation", 1, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DeliveryMessage(" ", "sender", "text", "conversation", 1, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DeliveryMessage("id", null, "text", "conversation", 1, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DeliveryMessage("id", " ", "text", "conversation", 1, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DeliveryMessage("id", "sender", null, "conversation", 1, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DeliveryMessage("id", "sender", " ", "conversation", 1, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DeliveryMessage("id", "sender", "text", null, 1, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DeliveryMessage("id", "sender", "text", " ", 1, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DeliveryMessage("id", "sender", "text", "conversation", 0, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DeliveryMessage("id", "sender", "text", "conversation", 1, -1))
+                .isInstanceOf(IllegalArgumentException.class);
+        DeliveryMessage deliveryMessage = new DeliveryMessage("different", "sender", "text", "conversation", 1, 0);
+        List<DeliveryMessage> deliveryMessages = List.of(deliveryMessage);
+        List<String> messageIds = List.of("id");
+        assertThatThrownBy(() -> new BatchDelivery(messageIds, "recipient", "sender", deliveryMessages))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void rejectsNullProtocolCollections() {
         assertThatThrownBy(() -> new UserList(null)).isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> new BatchDelivery(null, "recipient", "sender"))
+                .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> new BatchDelivery(List.of(), "recipient", "sender", null))
                 .isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> new AckBatch("recipient", null)).isInstanceOf(NullPointerException.class);
     }

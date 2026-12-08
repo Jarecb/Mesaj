@@ -5,6 +5,8 @@ import com.jarec.mesaj.mama.auth.MongoUserRepository;
 import com.jarec.mesaj.mama.message.KafkaMessagePublisher;
 import com.jarec.mesaj.mama.message.MongoMessageRepository;
 import com.jarec.mesaj.mama.message.OutboxWorker;
+import com.jarec.mesaj.mama.message.OfflineDeliveryCoordinator;
+import com.jarec.mesaj.mama.message.ReadReceiptService;
 import com.jarec.mesaj.mama.server.ClientConnectionHandler;
 import com.jarec.mesaj.mama.server.MamaConfiguration;
 import com.jarec.mesaj.mama.server.TlsContextFactory;
@@ -52,8 +54,12 @@ public final class MamaApplication {
             AuthService authService = new AuthService(new MongoUserRepository(database));
             SessionRegistry sessionRegistry = new SessionRegistry();
             MongoMessageRepository messageRepository = new MongoMessageRepository(database);
+            OfflineDeliveryCoordinator offlineDelivery =
+                    new OfflineDeliveryCoordinator(messageRepository, sessionRegistry);
+            ReadReceiptService readReceiptService =
+                    new ReadReceiptService(messageRepository, sessionRegistry);
             ClientConnectionHandler connectionHandler = new ClientConnectionHandler(
-                    authService, sessionRegistry, messageRepository);
+                    authService, sessionRegistry, messageRepository, offlineDelivery, readReceiptService);
             try (OutboxWorker outboxWorker = new OutboxWorker(messageRepository, publisher);
                  TlsSocketServer server = serverFactory.create(
                          sslContext.getServerSocketFactory(), configuration.port(), connectionHandler)) {

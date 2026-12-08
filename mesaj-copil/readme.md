@@ -42,6 +42,6 @@ The method returns an empty `Optional` when that username is already locked; dif
 
 ## Remaining client work
 
-The remaining client stages will add idempotent local message persistence and a JavaFX UI with recipient discovery and delivery/read status. The current console entrypoint establishes a TLS login through `MesajNetworkClient` but does not yet provide recipient discovery or chat functionality.
+The client has not yet implemented Stage 7 packet processing: it does not persist incoming `BATCH_DELIVERY` message payloads locally or send `ACK_BATCH` after idempotent processing, and it does not apply or display `MESSAGE_DELIVERED` or read-receipt updates. Stage 8 will add idempotent message persistence and sequence ordering; Stage 9 will add the JavaFX UI, recipient discovery, and delivery/read status. Mama currently uses MongoDB as its durable delivery queue; this does not change the client's requirement to store and acknowledge batches locally. The current console entrypoint establishes a TLS login through `MesajNetworkClient` but does not yet provide recipient discovery or chat functionality.
 
 See the [build plan](../docs/mesaj_build_plan.md) for the full stage status.

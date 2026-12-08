@@ -7,6 +7,7 @@ import com.jarec.mesaj.mama.auth.MongoUserRepository;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoDatabase;
+import org.bson.Document;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.serialization.StringDeserializer;
@@ -47,6 +48,7 @@ class MessagePipelineIntegrationTest {
                 StoredMessage publishedMessage = persistConcurrentMessages(database);
                 publishAndVerifyKafkaRecord(database, bootstrapServers, topic, publishedMessage);
                 assertOutboxPublished(database, publishedMessage);
+                verifyDurableDeliveryAndReadReceipts(database);
             } finally {
                 database.drop();
             }
@@ -141,5 +143,65 @@ class MessagePipelineIntegrationTest {
         MongoMessageRepository repository = new MongoMessageRepository(database);
         assertThat(repository.pendingOutbox(MESSAGE_COUNT)).isEmpty();
         assertThat(publishedMessage.sequenceNumber()).isBetween(1L, (long) MESSAGE_COUNT);
+    }
+
+    private static void verifyDurableDeliveryAndReadReceipts(MongoDatabase database) {
+        MongoMessageRepository repository = new MongoMessageRepository(database);
+        UUID sender = UUID.randomUUID();
+        UUID recipient = UUID.randomUUID();
+        UUID firstSession = UUID.randomUUID();
+        UUID secondSession = UUID.randomUUID();
+        UUID replacementSession = UUID.randomUUID();
+        StoredMessage message = repository.save(sender,
+                new SendMessage(recipient.toString(), "delivery-" + UUID.randomUUID(), "offline payload"));
+
+        verifyDeliveryAcknowledgments(repository, sender, recipient, message, firstSession, secondSession);
+        StoredMessage retry = repository.save(sender,
+                new SendMessage(recipient.toString(), "retry-" + UUID.randomUUID(), "retry payload"));
+        verifyDisconnectRetry(repository, recipient, retry, firstSession, secondSession, replacementSession);
+        verifyReadState(repository, database, sender, recipient, message);
+    }
+
+    private static void verifyDeliveryAcknowledgments(
+            MongoMessageRepository repository, UUID sender, UUID recipient, StoredMessage message,
+            UUID firstSession, UUID secondSession) {
+        assertThat(repository.pendingForRecipient(recipient)).containsExactly(message);
+        repository.prepareDelivery(recipient, java.util.Set.of(firstSession, secondSession));
+        assertThat(repository.acknowledgeDelivery(recipient, firstSession, List.of(message.messageId()))).isEmpty();
+        assertThat(repository.acknowledgeDelivery(recipient, secondSession, List.of(message.messageId())))
+                .containsExactly(message);
+        assertThat(repository.pendingForRecipient(recipient)).isEmpty();
+        assertThat(repository.pendingDeliveryConfirmations(sender)).containsExactly(message);
+        repository.markDeliveryConfirmationSent(message.messageId());
+        assertThat(repository.pendingDeliveryConfirmations(sender)).isEmpty();
+    }
+
+    private static void verifyDisconnectRetry(
+            MongoMessageRepository repository, UUID recipient, StoredMessage retry,
+            UUID firstSession, UUID secondSession, UUID replacementSession) {
+        repository.prepareDelivery(recipient, java.util.Set.of(firstSession, secondSession));
+        assertThat(repository.acknowledgeDelivery(recipient, firstSession, List.of(retry.messageId())))
+                .isEmpty();
+        repository.removeDeliverySession(recipient, secondSession);
+        assertThat(repository.pendingForRecipient(recipient)).containsExactly(retry);
+        repository.prepareDelivery(recipient, java.util.Set.of(replacementSession));
+        assertThat(repository.acknowledgeDelivery(recipient, replacementSession, List.of(retry.messageId())))
+                .containsExactly(retry);
+    }
+
+    private static void verifyReadState(
+            MongoMessageRepository repository, MongoDatabase database, UUID sender, UUID recipient,
+            StoredMessage message) {
+        repository.updateReadState(message.messageId(), recipient, sender, true);
+        Document readMessage = database.getCollection("messages")
+                .find(com.mongodb.client.model.Filters.eq("_id", message.messageId())).first();
+        assertThat(readMessage).containsEntry("readStatus", "READ").containsKey("readAt");
+        repository.updateReadState(message.messageId(), recipient, sender, false);
+        Document unreadMessage = database.getCollection("messages")
+                .find(com.mongodb.client.model.Filters.eq("_id", message.messageId())).first();
+        assertThat(unreadMessage).containsEntry("readStatus", "UNREAD").doesNotContainKey("readAt");
+        String messageId = message.messageId();
+        assertThatThrownBy(() -> repository.updateReadState(messageId, sender, recipient, true))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

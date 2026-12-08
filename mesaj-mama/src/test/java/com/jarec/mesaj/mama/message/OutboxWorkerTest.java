@@ -131,5 +131,47 @@ class OutboxWorkerTest {
             published.add(messageId);
             pending.removeIf(message -> message.messageId().equals(messageId));
         }
+
+        @Override
+        public List<StoredMessage> pendingForRecipient(UUID recipientPermanentUuid) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public StoredMessage findById(String messageId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void prepareDelivery(UUID recipientPermanentUuid, java.util.Set<UUID> sessionUuids) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<StoredMessage> acknowledgeDelivery(
+                UUID recipientPermanentUuid, UUID sessionUuid, List<String> messageIds) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void removeDeliverySession(UUID recipientPermanentUuid, UUID sessionUuid) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<StoredMessage> pendingDeliveryConfirmations(UUID senderPermanentUuid) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void markDeliveryConfirmationSent(String messageId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void updateReadState(
+                String messageId, UUID readerPermanentUuid, UUID senderPermanentUuid, boolean read) {
+            throw new UnsupportedOperationException();
+        }
     }
 }

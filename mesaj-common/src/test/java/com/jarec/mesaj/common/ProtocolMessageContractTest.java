@@ -28,7 +28,10 @@ class ProtocolMessageContractTest {
                 new UserList(Map.of("alex", "user-1", "maria", "user-2")),
                 new SendMessage("user-2", "msg-1", "hello world"),
                 new MessageReceived("msg-1", "user-2", 9L),
+                new MessageDelivered("msg-1", "user-2", 9L),
                 new BatchDelivery(List.of("msg-1", "msg-2"), "user-2", "user-1"),
+                new BatchDelivery(List.of("msg-1"), "user-2", "user-1",
+                        List.of(new DeliveryMessage("msg-1", "user-1", "hello", "c1", 1, 123L))),
                 new AckBatch("user-2", List.of("msg-1", "msg-2")),
                 new ReadReceiptUpdate("user-1", "user-2", "msg-1", true)
         );

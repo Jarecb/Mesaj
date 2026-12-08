@@ -33,7 +33,7 @@ class SendMessageHandlerTest {
         UUID recipient = UUID.randomUUID();
         SendMessage request = new SendMessage(recipient.toString(), "message-1", "hello");
         AtomicInteger saves = new AtomicInteger();
-        MessageRepository repository = new MessageRepository() {
+        MessageRepository repository = new StubRepository() {
             @Override
             public StoredMessage save(UUID senderPermanentUuid, SendMessage message) {
                 assertThat(senderPermanentUuid).isEqualTo(sender);
@@ -43,15 +43,6 @@ class SendMessageHandlerTest {
                         ConversationId.between(sender, recipient), 7, Instant.now());
             }
 
-            @Override
-            public List<StoredMessage> pendingOutbox(int limit) {
-                return List.of();
-            }
-
-            @Override
-            public void markPublished(String messageId) {
-                throw new UnsupportedOperationException();
-            }
         };
         ConnectionContext context = authenticatedContext(sender);
 
@@ -64,22 +55,13 @@ class SendMessageHandlerTest {
     @Test
     void rejectsUnauthenticatedSendWithoutPersisting() {
         AtomicInteger saves = new AtomicInteger();
-        MessageRepository repository = new MessageRepository() {
+        MessageRepository repository = new StubRepository() {
             @Override
             public StoredMessage save(UUID senderPermanentUuid, SendMessage message) {
                 saves.incrementAndGet();
                 throw new AssertionError("unauthenticated message must not be persisted");
             }
 
-            @Override
-            public List<StoredMessage> pendingOutbox(int limit) {
-                return List.of();
-            }
-
-            @Override
-            public void markPublished(String messageId) {
-                throw new UnsupportedOperationException();
-            }
         };
 
         SendMessage request = new SendMessage(UUID.randomUUID().toString(), "message-1", "hello");
@@ -95,21 +77,12 @@ class SendMessageHandlerTest {
     @Test
     void doesNotAcknowledgeWhenMessagePersistenceFails() {
         RuntimeException failure = new IllegalStateException("database unavailable");
-        MessageRepository repository = new MessageRepository() {
+        MessageRepository repository = new StubRepository() {
             @Override
             public StoredMessage save(UUID senderPermanentUuid, SendMessage message) {
                 throw failure;
             }
 
-            @Override
-            public List<StoredMessage> pendingOutbox(int limit) {
-                return List.of();
-            }
-
-            @Override
-            public void markPublished(String messageId) {
-                throw new UnsupportedOperationException();
-            }
         };
         SendMessage request = new SendMessage(UUID.randomUUID().toString(), "message-1", "hello");
 
@@ -123,5 +96,58 @@ class SendMessageHandlerTest {
         context.authenticate(new ClientSession(sender, UUID.randomUUID(),
                 new DataOutputStream(new ByteArrayOutputStream())));
         return context;
+    }
+
+    private abstract static class StubRepository implements MessageRepository {
+        @Override
+        public List<StoredMessage> pendingOutbox(int limit) {
+            return List.of();
+        }
+
+        @Override
+        public void markPublished(String messageId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<StoredMessage> pendingForRecipient(UUID recipientPermanentUuid) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public StoredMessage findById(String messageId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void prepareDelivery(UUID recipientPermanentUuid, java.util.Set<UUID> sessionUuids) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<StoredMessage> acknowledgeDelivery(
+                UUID recipientPermanentUuid, UUID sessionUuid, List<String> messageIds) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void removeDeliverySession(UUID recipientPermanentUuid, UUID sessionUuid) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<StoredMessage> pendingDeliveryConfirmations(UUID senderPermanentUuid) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void markDeliveryConfirmationSent(String messageId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void updateReadState(String messageId, UUID readerPermanentUuid, UUID senderPermanentUuid, boolean read) {
+            throw new UnsupportedOperationException();
+        }
     }
 }
